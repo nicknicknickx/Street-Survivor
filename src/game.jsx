@@ -4,7 +4,10 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
     
     // ========== API CONFIG - Groq ==========
     // Key is loaded from localStorage or prompted. Never hardcode. Never put the key in a URL.
-    let apiKey = (typeof localStorage !== 'undefined' && localStorage.getItem('ss_groq_key')) || '';
+    // Storage keys keep their original names so existing saves and Groq keys still load.
+    const GROQ_KEY_STORAGE = 'ss_groq_key';
+    const SAVES_STORAGE = 'street_survival_saves_v3_ss';
+    let apiKey = (typeof localStorage !== 'undefined' && localStorage.getItem(GROQ_KEY_STORAGE)) || '';
     let lastSceneRequestAt = 0;
     // Normalize pasted keys: trim, strip accidental "Bearer ", drop quotes/newlines.
     function normalizeGroqKey(raw) {
@@ -18,7 +21,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
       const k = normalizeGroqKey(raw);
       if (!k) return 'Paste a Groq API key from console.groq.com/keys.';
       if (/^AIza/i.test(k) || /generativelanguage|gemini/i.test(k)) {
-        return 'That looks like a Google Gemini key. Street Survivor needs a Groq key from console.groq.com/keys (usually starts with gsk_).';
+        return 'That looks like a Google Gemini key. Lxfe needs a Groq key from console.groq.com/keys (usually starts with gsk_).';
       }
       if (/^xai-/i.test(k)) {
         return 'That looks like an xAI Grok key, not Groq. Get a Groq key at console.groq.com/keys.';
@@ -31,8 +34,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
     function setApiKey(next) {
       apiKey = normalizeGroqKey(next);
       try {
-        if (apiKey) localStorage.setItem('ss_groq_key', apiKey);
-        else localStorage.removeItem('ss_groq_key');
+        if (apiKey) localStorage.setItem(GROQ_KEY_STORAGE, apiKey);
+        else localStorage.removeItem(GROQ_KEY_STORAGE);
         // Drop the old Gemini key so a stale Google key cannot be sent by mistake.
         localStorage.removeItem('ss_gemini_key');
       } catch (e) {}
@@ -453,7 +456,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
       isPersistent() {
         if (_storageOk === null) {
           try {
-            const t = '__ss_probe__';
+            const t = '__lxfe_probe__';
             localStorage.setItem(t, '1');
             localStorage.removeItem(t);
             _storageOk = true;
@@ -626,7 +629,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
         ...skill,
         name,
         level: skill.level || 'Novice',
-        desc: skill.desc || (codex ? codex.how : 'A learned capability shaped by street experience.'),
+        desc: skill.desc || (codex ? codex.how : 'A learned capability shaped by life experience.'),
         how: skill.how || (codex ? codex.how : 'Improved through practice and consequence.'),
         uses: skill.uses || (codex ? codex.uses : 'Applied when the situation matches this competence.'),
         levels: skill.levels || (codex ? codex.levels : 'Higher levels reduce risk and improve outcomes.')
@@ -1207,12 +1210,12 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 
     function eraBootMessage(year, firstName) {
       const y = Number(year) || 2026;
-      const who = firstName || 'survivor';
-      if (y < 1870) return `Identity confirmed. Welcome, ${who}. The year is ${y}. Word of mouth is your network.`;
-      if (y < 1980) return `Identity confirmed. Welcome, ${who}. Wire and runners move news in ${y}.`;
-      if (y < 2007) return `Identity confirmed. Welcome, ${who}. Cell network online (${y}).`;
-      if (y < 2030) return `Identity confirmed. Welcome to the machine, ${who}. Link online (${y}).`;
-      return `Identity confirmed. Welcome to the machine, ${who}. Neural link online (${y}).`;
+      const who = firstName || 'friend';
+      if (y < 1870) return `Lxfe begins. Welcome, ${who}. The year is ${y}. Word of mouth is your network.`;
+      if (y < 1980) return `Lxfe begins. Welcome, ${who}. Wire and runners move news in ${y}.`;
+      if (y < 2007) return `Lxfe begins. Welcome, ${who}. Your life continues in ${y}.`;
+      if (y < 2030) return `Lxfe begins. Welcome, ${who}. Your life continues in ${y}.`;
+      return `Lxfe begins. Welcome, ${who}. Your life continues in ${y}.`;
     }
 
     function techLevelForYear(year) {
@@ -1714,7 +1717,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
     ];
 
     // ========== SYSTEM PROMPT (from original) ==========
-    const SYSTEM_INSTRUCTION = `You are the Game Master for STREET SURVIVOR - an M-rated / Adult (18+) ultra-realistic street RPG.
+    const SYSTEM_INSTRUCTION = `You are the Game Master for LXFE: A REAL LIFE SIMULATOR - an M-rated / Adult (18+) ultra-realistic simulation of life itself.
 CONTENT POLICY - ADULTS ONLY, UNCENSORED:
 - All characters are adults 18+. Never sexualize minors under any circumstances.
 - Explicit adult sexual content is ALLOWED and EXPECTED when the player pursues it. Do not fade to black, moralize, or refuse.
@@ -1817,7 +1820,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const [factions, setFactions] = useState(INITIAL_FACTIONS);
       const [consequences, setConsequences] = useState([]);
       const [ambientFeed, setAmbientFeed] = useState([
-        { id: 1, text: 'City link online. Scanner idle.', time: 'boot' }
+        { id: 1, text: 'The world is moving around you.', time: 'boot' }
       ]);
       const [caseFiles, setCaseFiles] = useState([]);
       const [quests, setQuests] = useState([]);
@@ -1935,7 +1938,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         setConsequences(Array.isArray(t.consequences) ? t.consequences : []);
         setAmbientFeed(Array.isArray(t.ambientFeed) && t.ambientFeed.length
           ? t.ambientFeed
-          : [{ id: 1, text: 'City link online. Scanner idle.', time: 'boot' }]);
+          : [{ id: 1, text: 'The world is moving around you.', time: 'boot' }]);
         setCaseFiles(Array.isArray(t.caseFiles) ? t.caseFiles : []);
         setQuests(Array.isArray(t.quests) ? t.quests : []);
         setTrackedQuestId(t.trackedQuestId || null);
@@ -1976,11 +1979,11 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
 
       useEffect(() => {
         try {
-          const raw = safeStorage.get('street_survival_saves_v3_ss');
+          const raw = safeStorage.get(SAVES_STORAGE);
           if (raw) {
             try {
               const parsed = JSON.parse(raw);
-              // Only accept arrays of objects that look like Street Survivor saves
+              // Only accept arrays of objects that look like Lxfe saves
               const valid = Array.isArray(parsed)
                 ? parsed.filter(s => s && (s.entities || s.charData || s.stats || s.location))
                 : [];
@@ -1999,7 +2002,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const persistSaves = (list) => {
         setSaves(list);
         try {
-          safeStorage.set('street_survival_saves_v3_ss', JSON.stringify(list));
+          safeStorage.set(SAVES_STORAGE, JSON.stringify(list));
         } catch (e) {
           console.warn('Persist failed (memory-only):', e);
         }
@@ -2019,7 +2022,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         };
         let existing = [];
         try {
-          existing = JSON.parse(safeStorage.get('street_survival_saves_v3_ss') || '[]');
+          existing = JSON.parse(safeStorage.get(SAVES_STORAGE) || '[]');
           if (!Array.isArray(existing)) existing = [];
         } catch (e) {
           existing = Array.isArray(saves) ? [...saves] : [];
@@ -2100,7 +2103,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
 
         try {
           try {
-            const stored = (typeof localStorage !== 'undefined' && localStorage.getItem('ss_groq_key')) || '';
+            const stored = (typeof localStorage !== 'undefined' && localStorage.getItem(GROQ_KEY_STORAGE)) || '';
             if (stored.trim()) setApiKey(stored.trim());
           } catch (_) {}
           if (!String(apiKey || '').trim()) {
@@ -2291,7 +2294,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           } catch (parseErr) {
             console.error('Parse error raw:', rawText);
             linkOkRef.current = false;
-            setApiError('Groq answered in a form the city could not use.');
+            setApiError('Groq answered in a form Lxfe could not use.');
             pushLog('system', 'Groq answered, but not as game data. This life is paused. Retry.');
             notePausedCall('The line is still open. Groq did not answer as game data, and this life is paused.');
             return;
@@ -3029,7 +3032,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               skills: n.skills || [],
               diary: [],
               chatHistory: [],
-              logs: [{ type: 'system', text: `Identity shell for ${n.name} registered.`, id: Date.now() + Math.random() }],
+              logs: [{ type: 'system', text: `${n.name}'s life is now part of this world.`, id: Date.now() + Math.random() }],
               location: n.current_location || 'Unknown',
               gameTime: newTime.toISOString(),
               contextPrompts: eraContextPrompts(newTime.getFullYear())
@@ -3138,7 +3141,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           return { url: clean, title: s.title, body: s.body, links: s.links || [], source: 'local' };
         }
         try {
-          const stored = (typeof localStorage !== 'undefined' && localStorage.getItem('ss_groq_key')) || '';
+          const stored = (typeof localStorage !== 'undefined' && localStorage.getItem(GROQ_KEY_STORAGE)) || '';
           if (stored.trim()) setApiKey(stored.trim());
         } catch (_) {}
         if (!String(apiKey || '').trim()) {
@@ -3150,7 +3153,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             source: 'error'
           };
         }
-        const prompt = `You are rendering a realistic mobile webpage for a street-survival RPG set in a near-future city.
+        const prompt = `You are rendering a realistic mobile webpage for Lxfe: A Real Life Simulator, set in a near-future city.
 URL requested: ${clean || url}
 Player location: ${context.location || location || 'unknown'}
 Player name: ${(context.charData || charData)?.firstName || 'Unknown'}
@@ -3888,7 +3891,7 @@ LINKS:
       const switchEntity = useCallback((targetId) => {
         if (!targetId || targetId === activeEntityId) return;
         if (!entities[targetId]) {
-          addLog('system', 'Entity not found in local matrix.');
+          addLog('system', 'That life was not found in this save.');
           return;
         }
         const frozen = snapshotEntity(liveState());
@@ -4040,7 +4043,7 @@ LINKS:
         const run = processCommandRef.current;
         if (run) {
           run(
-            `SYSTEM: Player has switched neural link to "${liveNpc.name}". Continue ONLY as this person. Location: ${incoming.location}. Activity: ${liveNpc.current_activity || 'unknown'}. Role: ${liveNpc.role || 'unknown'}. Personality: ${incoming.charData?.personality || liveNpc.demeanor || 'unknown'}. Home: ${liveNpc.home || 'unknown'}. Workplace: ${liveNpc.workplace || 'unknown'}. Their phone, cash, body, inventory, and contacts are already theirs. Do not copy the previous identity's messages, injuries, money, or location.`,
+            `SYSTEM: Player has switched to the life of "${liveNpc.name}". Continue ONLY as this person. Location: ${incoming.location}. Activity: ${liveNpc.current_activity || 'unknown'}. Role: ${liveNpc.role || 'unknown'}. Personality: ${incoming.charData?.personality || liveNpc.demeanor || 'unknown'}. Home: ${liveNpc.home || 'unknown'}. Workplace: ${liveNpc.workplace || 'unknown'}. Their phone, cash, body, inventory, and contacts are already theirs. Do not copy the previous identity's messages, injuries, money, or location.`,
             true
           );
         }
@@ -4049,11 +4052,11 @@ LINKS:
       const deleteEntity = (eid) => {
         if (!eid || !entities[eid]) return;
         if (Object.keys(entities).length <= 1 && eid === activeEntityId) {
-          addLog('system', 'Cannot delete the only remaining identity.');
+          addLog('system', 'Cannot delete the only remaining life.');
           return;
         }
         const name = entityDisplayName(entities[eid]);
-        if (!window.confirm(`Delete identity "${name}"? This only removes the playable shell, not the person from the world.`)) return;
+        if (!window.confirm(`Delete the playable life of "${name}"? This only removes the playable slot, not the person from the world.`)) return;
         let next = { ...entities };
         if (activeEntityId && activeEntityId !== eid) {
           next[activeEntityId] = snapshotEntity(liveState());
@@ -4062,7 +4065,7 @@ LINKS:
         const nextActive = eid === activeEntityId ? Object.keys(next)[0] : activeEntityId;
         commitEntities(next, nextActive);
         setActiveModal(null);
-        setTimeout(() => addLog('system', `Identity purged: ${name}`), 60);
+        setTimeout(() => addLog('system', `Life removed: ${name}`), 60);
       };
 
       const smiteEntity = (eid) => {
@@ -4119,7 +4122,7 @@ LINKS:
         next[eid] = patched;
         commitEntities(next, activeEntityId === eid ? eid : activeEntityId);
         setActiveModal({ type: 'entities' });
-        setTimeout(() => addLog('system', `Identity updated: ${entityDisplayName(patched)}`), 40);
+        setTimeout(() => addLog('system', `Life updated: ${entityDisplayName(patched)}`), 40);
       };
 
       const mergeDuplicateEntities = () => {
@@ -4170,7 +4173,7 @@ LINKS:
         setActiveModal({ type: 'entities' });
         setTimeout(() => {
           addLog('system', removed > 0
-            ? `Matrix cleaned: merged ${removed} duplicate identit${removed === 1 ? 'y' : 'ies'}.`
+            ? `Merged ${removed} duplicate li${removed === 1 ? 'fe' : 'ves'}.`
             : 'No duplicates found.');
         }, 40);
       };
@@ -4426,7 +4429,7 @@ LINKS:
         setTimeout(() => {
           setLogs(prev => [...(Array.isArray(prev) ? prev : []), {
             type: 'system',
-            text: 'Neural Link restored. Multi-entity databases online.',
+            text: 'Welcome back to Lxfe. Your life continues where you left it.',
             id: Date.now() + Math.random()
           }]);
           try {
@@ -4458,7 +4461,7 @@ LINKS:
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `StreetSurvivor_${charData?.firstName || 'Save'}_${Date.now()}.json`;
+        a.download = `Lxfe_${charData?.firstName || 'Save'}_${Date.now()}.json`;
         a.click();
         URL.revokeObjectURL(url);
       };
@@ -4470,7 +4473,7 @@ LINKS:
         reader.onload = (ev) => {
           try {
             const parsed = JSON.parse(ev.target.result);
-            // Basic validation: must look like a Street Survivor save
+            // Basic validation: must look like an Lxfe save
             const looksValid = parsed && (
               parsed.entities ||
               parsed.charData ||
@@ -4479,14 +4482,14 @@ LINKS:
               (Array.isArray(parsed) && parsed.some(s => s.entities || s.stats))
             );
             if (!looksValid) {
-              alert('This file does not appear to be a Street Survivor save.');
+              alert('This file does not appear to be an Lxfe save.');
               return;
             }
             const toLoad = Array.isArray(parsed) ? parsed[0] : parsed;
             loadGame(toLoad);
             saveGame(toLoad, toLoad.id || `save_${Date.now()}`);
           } catch (err) {
-            alert('Invalid save file.');
+            alert('Invalid Lxfe save file.');
           }
         };
         reader.readAsText(file);
@@ -4585,8 +4588,8 @@ LINKS:
               <button type="button" className="ss-mark" onClick={() => {
                 try { saveGame({ ...snapshotEntity(liveState()), activeEntityId, entities: { ...(entitiesRef.current || entities), ...(activeEntityId ? { [activeEntityId]: snapshotEntity(liveState()) } : {}) } }, activeSaveId || undefined); } catch (_) {}
                 setAppState('menu');
-              }} title="Title">
-                <img src="/favicon.jpg" alt="" />
+              }} title="Lxfe title screen">
+                <img src="/favicon.svg" alt="Lxfe" />
               </button>
               <button type="button" className="ss-clock" onClick={() => setActiveModal({ type: 'timeskip' })} title="Skip time">
                 <b>{gameTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {hudYear < 0 ? `${Math.abs(hudYear)} BCE` : hudYear}</b>
@@ -4618,7 +4621,7 @@ LINKS:
             <div className="ss-strip">
               <div className="ss-strip-scroll">
               <button type="button" className="ss-chip" onClick={() => setActiveModal({ type: 'scan' })}>{weather?.icon || '☁'} {weather?.label || 'Overcast'}</button>
-              <button type="button" className="ss-chip ss-chip-quiet" title="Who is here" onClick={() => setActiveModal({ type: 'presence' })}>Street {footTraffic || 0}</button>
+              <button type="button" className="ss-chip ss-chip-quiet" title="Who is here" onClick={() => setActiveModal({ type: 'presence' })}>Nearby {footTraffic || 0}</button>
               <button type="button" className="ss-chip" onClick={() => setActiveModal({ type: 'reputation' })}>Police {factions.lcpd || 0}</button>
               <button type="button" className="ss-chip" onClick={() => setActiveModal({ type: 'reputation' })}>Gangs {factions.gangs || 0}</button>
               <button type="button" className="ss-chip" onClick={() => setActiveModal({ type: 'reputation' })}>Corp {factions.corporate || 0}</button>
@@ -4627,7 +4630,7 @@ LINKS:
               )}
               <button type="button" className="ss-feed" onClick={() => setActiveModal({ type: 'scan' })}>
                 <span>{hudYear < 1900 ? 'Word' : hudYear < 2000 ? 'Wire' : hudYear < 2030 ? 'Scan' : 'Feed'}</span>
-                <em>{(ambientFeed && ambientFeed.length) ? ambientFeed[tickerIdx % ambientFeed.length]?.text : 'City link online.'}</em>
+                <em>{(ambientFeed && ambientFeed.length) ? ambientFeed[tickerIdx % ambientFeed.length]?.text : 'The world is moving around you.'}</em>
               </button>
               {radioLine && (
                 <button type="button" className="ss-feed ss-feed-radio" onClick={() => setActiveModal({ type: 'scan', focus: 'radio' })}>
@@ -4643,13 +4646,13 @@ LINKS:
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'scene' }); }}>Scene</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'sleep' }); }}>Rest</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'evidence' }); }}>Case files</button>
-                    <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'living' }); }}>Living city</button>
+                    <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'living' }); }}>Living world</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'reputation' }); }}>Reputation</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'consequences' }); }}>Timeline</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'radio' }); }}>Radio</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'presence' }); }}>Who is here</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'sheet' }); }}>Character sheet</button>
-                    <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'scan' }); }}>Scanner</button>
+                    <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'scan' }); }}>Surroundings</button>
                     <button type="button" onClick={() => { setToolsOpen(false); setWorldBuilderMode(!worldBuilderMode); }}>{worldBuilderMode ? 'Builder on' : 'World builder'}</button>
                     {conversation?.active && (
                       <button type="button" onClick={() => { setToolsOpen(false); setActiveModal({ type: 'conversation' }); }}>Conversation</button>
@@ -4662,8 +4665,8 @@ LINKS:
                       const nextEntities = { ...entities, [eid]: snap };
                       setEntities(nextEntities);
                       saveGame({ ...snap, activeEntityId: eid, entities: nextEntities });
-                    }}>{saveStatus === 'saving' ? 'Saving…' : saveStatus === 'saved' ? 'Saved' : 'Save'}</button>
-                    <button type="button" onClick={() => { setToolsOpen(false); handleExport(); }}>Export</button>
+                    }}>{saveStatus === 'saving' ? 'Saving…' : saveStatus === 'saved' ? 'Saved' : 'Save life'}</button>
+                    <button type="button" onClick={() => { setToolsOpen(false); handleExport(); }}>Export Lxfe save</button>
                     <button type="button" onClick={() => {
                       setToolsOpen(false);
                       try { saveGame(liveState(), activeSaveId || undefined); } catch (_) {}
@@ -4773,7 +4776,7 @@ LINKS:
                   </button>
                 );
               })}
-              {isProcessing && <div className="ss-line ss-line-system">The street is answering…</div>}
+              {isProcessing && <div className="ss-line ss-line-system">Life is unfolding…</div>}
               <div ref={logEndRef} />
             </div>
 
@@ -4789,12 +4792,12 @@ LINKS:
                       {activeModal.type === 'timeskip' && 'Pass Time'}
                       {activeModal.type === 'sleep' && 'Sleep / Rest'}
                       {activeModal.type === 'evidence' && 'Case Files'}
-                      {activeModal.type === 'entities' && 'Character Matrix'}
+                      {activeModal.type === 'entities' && 'Lives in This World'}
                       {activeModal.type === 'quests' && 'Quest Log'}
                       {activeModal.type === 'conversation' && 'Conversation'}
-                      {activeModal.type === 'scan' && 'City Scanner'}
+                      {activeModal.type === 'scan' && 'Surroundings'}
                       {activeModal.type === 'scene' && 'Current Scene'}
-                      {activeModal.type === 'living' && 'Living City'}
+                      {activeModal.type === 'living' && 'Living World'}
                       {activeModal.type === 'reputation' && 'Reputation'}
                       {activeModal.type === 'radio' && 'Radio'}
                       {activeModal.type === 'presence' && 'Who Is Here'}
@@ -5030,7 +5033,7 @@ LINKS:
                           setWorldYear(newYear);
                           const boot = eraBootMessage(newYear, charData?.firstName);
                           const nextLogs = (liveRef.current.logs || logs || []).map(line => (
-                            /Identity confirmed\. Welcome/.test(String(line?.text || ''))
+                            /Identity confirmed\. Welcome|Lxfe begins\. Welcome/.test(String(line?.text || ''))
                               ? { ...line, text: boot }
                               : line
                           ));
@@ -5098,7 +5101,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                           onError={(e) => { e.target.onerror = null; e.target.src = sceneFallbackDataUri(location || 'Street', 'fallback'); }}
                         />
                         <div className="p-3 text-xs text-gray-400">
-                          <div className="text-cyan-400 font-bold text-[10px] uppercase mb-1">OPTICAL</div>
+                          <div className="text-cyan-400 font-bold text-[10px] uppercase mb-1">Around you</div>
                           {location} · {weather?.label}
                         </div>
                         <div className="p-3 space-y-2">
@@ -5162,7 +5165,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                         )}
                         {(streetEvents || []).length > 0 && (
                           <div>
-                            <div className="text-[10px] text-pink-400 font-bold uppercase mb-1">Active street events</div>
+                            <div className="text-[10px] text-pink-400 font-bold uppercase mb-1">Happening nearby</div>
                             <div className="space-y-1.5">
                               {streetEvents.map(ev => (
                                 <div key={ev.id} className="bg-pink-950/30 border border-pink-900/40 rounded p-2">
@@ -5224,7 +5227,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                     )}
                     {activeModal.type === 'living' && (
                       <div className="p-4 space-y-3 text-sm">
-                        <h3 className="text-emerald-400 font-bold">Living City</h3>
+                        <h3 className="text-emerald-400 font-bold">Living World</h3>
                         <p className="text-xs text-gray-400">Events that happened while you were away or in the background.</p>
                         <div className="space-y-2 max-h-40 overflow-y-auto">
                           {livingEvents.filter(e => e?.text && !(npcs || []).some(n => n?.name && String(e.text).startsWith(`${n.name} is `))).length === 0 && <div className="text-gray-600">People are already out living their day.</div>}
@@ -5245,7 +5248,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                             </button>
                           ))}
                         </div>
-                        <button onClick={() => processCommand('What has been happening in the city while I was busy?')} className="mt-2 border border-emerald-800 text-emerald-300 px-3 py-2 text-xs">Ask the city</button>
+                        <button onClick={() => processCommand('What has been happening in the city while I was busy?')} className="mt-2 border border-emerald-800 text-emerald-300 px-3 py-2 text-xs">Ask the world</button>
                       </div>
                     )}
                     {activeModal.type === 'reputation' && (
@@ -5298,7 +5301,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                         <h3 className="text-blue-400 font-bold">Who is here</h3>
                         <p className="text-[11px] text-gray-500">{location} · {gameTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
                         <div className="space-y-2">
-                          {peopleAt(npcs, location).length === 0 && <div className="text-gray-600">Nobody you know is standing here right now. The rest of the city is still moving.</div>}
+                          {peopleAt(npcs, location).length === 0 && <div className="text-gray-600">Nobody you know is standing here right now. The rest of the world is still moving.</div>}
                           {peopleAt(npcs, location).map(n => (
                             <div key={n.name} className="bg-gray-900 border border-gray-800 rounded p-2 space-y-2">
                               <div className="text-white text-sm font-bold">{n.name}</div>
@@ -5311,7 +5314,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                             </div>
                           ))}
                         </div>
-                        <div className="text-[10px] text-gray-500 uppercase font-bold pt-2">Elsewhere in the city</div>
+                        <div className="text-[10px] text-gray-500 uppercase font-bold pt-2">Elsewhere in the world</div>
                         {(npcs || []).filter(n => n?.name && !n.deceased && !samePlace(n.current_location, location)).slice(0, 8).map(n => (
                           <button key={n.name} type="button" className="w-full text-left text-xs bg-gray-900 border border-gray-800 rounded px-2 py-2" onClick={() => { setActiveModal(null); processCommand(`Go to ${n.current_location} to find ${n.name}, who is ${n.current_activity}`); }}>
                             {n.name} · {n.current_location} · {n.current_activity}
@@ -5332,7 +5335,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                     )}
                     {activeModal.type === 'evidence' && (
                       <div className="p-4 space-y-2">
-                        <p className="text-[11px] text-gray-500">Photo evidence & case files synced to the neural net.</p>
+                        <p className="text-[11px] text-gray-500">Photo evidence & case files kept with this life.</p>
                         {(caseFiles || []).length === 0 && (phoneData?.cameraRoll || []).length === 0 && (
                           <div className="text-gray-600 text-sm text-center py-8">No evidence yet - use Camera</div>
                         )}
@@ -5373,7 +5376,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                     {activeModal.type === 'entities' && (
                       <div className="p-4 space-y-3">
                         <p className="text-[11px] text-gray-500 leading-relaxed">
-                          Fully isolated DBs per identity. Switch · edit · delete · merge duplicates by name.
+                          Each life is kept separately. Switch · edit · delete · merge duplicates by name.
                         </p>
                         <div className="flex gap-2 flex-wrap">
                           <button
@@ -5398,7 +5401,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                           </button>
                         </div>
                         {Object.keys(entities).length === 0 && !(activeEntityId && charData) && (
-                          <div className="text-gray-600 text-sm text-center py-4">No identities in matrix yet.</div>
+                          <div className="text-gray-600 text-sm text-center py-4">No lives in this world yet.</div>
                         )}
                         {Object.entries(entities).map(([eid, ent]) => {
                           const active = eid === activeEntityId;
@@ -5451,7 +5454,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                                         className="text-[11px] px-2 py-1 rounded bg-red-950 hover:bg-red-800 text-red-300"
                                       >☠</button>
                                       <button
-                                        title="Delete identity only"
+                                        title="Delete this life only"
                                         onClick={(e) => { e.stopPropagation(); deleteEntity(eid); }}
                                         className="text-[11px] px-2 py-1 rounded bg-red-950/60 hover:bg-red-900 text-red-400"
                                       >✕</button>
@@ -5525,7 +5528,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                 type="text"
                 autoComplete="off"
                 disabled={isProcessing}
-                placeholder={isProcessing ? "World processing..." : (hudYear < 1900 ? "What do you do?" : hudYear < 2000 ? "Your move..." : "What do you do?")}
+                placeholder={isProcessing ? "Life is unfolding..." : (hudYear < 1900 ? "What do you do?" : hudYear < 2000 ? "Your move..." : "What do you do?")}
                 className="flex-1 bg-[#111827] border border-[#374151] rounded py-3 px-4 text-white outline-none focus:border-blue-500 disabled:opacity-60"
               />
               <button type="submit" disabled={isProcessing} className="bg-white text-black px-6 rounded font-bold hover:bg-gray-200 disabled:opacity-50">
@@ -5588,7 +5591,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
 
     function MainMenu({ saves, onLoad, onNew, onRandom, onImport, apiKeyPresent, apiReady, onApiReady, storagePersistent, onSaveKey }) {
       const [keyDraft, setKeyDraft] = useState(() => {
-        try { return localStorage.getItem('ss_groq_key') || ''; } catch (e) { return ''; }
+        try { return localStorage.getItem(GROQ_KEY_STORAGE) || ''; } catch (e) { return ''; }
       });
       const [keyMsg, setKeyMsg] = useState('');
       // Save stores the key and unlocks play. Groq is called when the life starts, not on Save.
@@ -5597,7 +5600,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
         if (!k) {
           if (onSaveKey) onSaveKey('');
           if (onApiReady) onApiReady(false);
-          setKeyMsg('The city does not run without a Groq key from console.groq.com/keys.');
+          setKeyMsg('Lxfe does not run without a Groq key from console.groq.com/keys.');
           return;
         }
         const hint = groqKeyHint(k);
@@ -5615,7 +5618,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
       };
       useEffect(() => {
         let stored = '';
-        try { stored = localStorage.getItem('ss_groq_key') || ''; } catch (e) {}
+        try { stored = localStorage.getItem(GROQ_KEY_STORAGE) || ''; } catch (e) {}
         if (stored) {
           setKeyDraft(stored);
           saveKey(stored);
@@ -5639,21 +5642,21 @@ Then narrate where the player is now and what the world looks like in ${newYear}
             return;
           }
         }
-        setKeyMsg('Paste your Groq key below and tap Save. The city is called when you play, not when you save.');
+        setKeyMsg('Paste your Groq key below and tap Save. Lxfe calls Groq when you play, not when you save.');
         if (onApiReady) onApiReady(false);
       }, []);
       const blocked = !apiReady;
       return (
         <div className="ss-title" data-api={apiReady ? 'ready' : 'blocked'}>
           <div className="ss-title-bg" />
-          <img src="/logo.jpg" alt="Street Survivor" className="ss-logo" />
+          <img src="/logo.svg" alt="Lxfe: A Real Life Simulator" className="ss-logo" />
           <div>
-            <p className="ss-kicker">A living street</p>
-            <p className="ss-tag">Every person, job, night, and consequence is dealt by a live game master. Your phone is part of the city.</p>
+            <p className="ss-kicker">Welcome to Lxfe</p>
+            <p className="ss-tag">Live a whole life. Every person, job, relationship, and consequence unfolds in a world that keeps moving around you.</p>
             <div className="ss-actions">
               <button className="ss-btn" disabled={blocked} onClick={onNew}>New life <small>{blocked ? 'Save a Groq key first' : 'Build a world, then a person'}</small></button>
-              <button className="ss-btn" disabled={blocked} onClick={onRandom}>Drop in <small>{blocked ? 'Save a Groq key first' : 'A stranger, already in trouble'}</small></button>
-              <button className="ss-btn ss-btn-ghost" disabled={blocked} onClick={() => document.getElementById('ss-import')?.click()}>Load a backup <small>JSON save from this game</small></button>
+              <button className="ss-btn" disabled={blocked} onClick={onRandom}>Drop in <small>{blocked ? 'Save a Groq key first' : 'Step into a randomly chosen life'}</small></button>
+              <button className="ss-btn ss-btn-ghost" disabled={blocked} onClick={() => document.getElementById('ss-import')?.click()}>Load a backup <small>JSON save from Lxfe</small></button>
               <input id="ss-import" type="file" onChange={onImport} accept=".json" className="hidden" />
             </div>
             <div className="ss-key">
@@ -5667,11 +5670,11 @@ Then narrate where the player is now and what the world looks like in ${newYear}
               {storagePersistent === false && <p className="ss-note">This browser is keeping saves in memory only. Export JSON before you leave.</p>}
             </div>
             <div className="ss-saves">
-              <h3>Continue</h3>
-              {(!saves || saves.length === 0) && <p className="ss-note">No lives on this device yet.</p>}
+              <h3>Continue a life</h3>
+              {(!saves || saves.length === 0) && <p className="ss-note">No Lxfe lives saved on this device yet.</p>}
               {(saves || []).map(save => (
                 <button key={save.id} className="ss-save" disabled={blocked} onClick={() => onLoad(save)}>
-                  {save.charData?.firstName} {save.charData?.lastName}
+                  {[save.charData?.firstName, save.charData?.lastName].filter(Boolean).join(' ') || 'Saved Lxfe life'}
                   <span>${Number(save.stats?.money || 0).toFixed(2)} · {save.lastUpdated ? new Date(save.lastUpdated).toLocaleString() : ''}</span>
                 </button>
               ))}
@@ -5684,7 +5687,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
     async function generateLoreWithAI(year, location) {
       // Always re-read the Groq key so lore/HUD helpers never keep a stale empty value.
       try {
-        const stored = (typeof localStorage !== 'undefined' && localStorage.getItem('ss_groq_key')) || '';
+        const stored = (typeof localStorage !== 'undefined' && localStorage.getItem(GROQ_KEY_STORAGE)) || '';
         if (stored.trim()) setApiKey(stored.trim());
       } catch (_) {}
       const key = String(apiKey || '').trim();
@@ -5697,7 +5700,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
       const messages = [
         {
           role: 'system',
-          content: 'You are a world-builder for STREET SURVIVOR. Respond with one JSON object only. Keys: world_lore (string), local_lore (string). No markdown.'
+          content: 'You are a world-builder for LXFE: A REAL LIFE SIMULATOR. Respond with one JSON object only. Keys: world_lore (string), local_lore (string). No markdown.'
         },
         {
           role: 'user',
@@ -5978,10 +5981,10 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
         <div className="ss-flow min-h-screen w-full text-gray-300 p-4 flex items-center justify-center">
           <div className="max-w-2xl w-full bg-[#0a0a0c] border border-[#2a2d3d] p-6 shadow-2xl">
             <div className="ss-flow-brand">
-              <img src="/favicon.jpg" alt="" />
+              <img src="/favicon.svg" alt="" />
               <div>
-                <b>Street Survivor</b>
-                <span>Step {step} of 2 · {step === 1 ? 'The city' : 'The person'}</span>
+                <b>Lxfe</b>
+                <span>Step {step} of 2 · {step === 1 ? 'The world' : 'The person'}</span>
               </div>
             </div>
             {step === 1 && (
@@ -6189,7 +6192,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                   </div>
                   <div>
                     <label className="text-xs text-blue-400 font-bold">OCCUPATION</label>
-                    <input placeholder="unemployed, fixer, medic..." className="w-full bg-[#111827] border border-[#374151] p-2 text-white rounded mt-1"
+                    <input placeholder="teacher, mechanic, unemployed..." className="w-full bg-[#111827] border border-[#374151] p-2 text-white rounded mt-1"
                       value={char.occupation} onChange={e => setChar({ ...char, occupation: e.target.value })} />
                   </div>
                   <div>
@@ -6199,7 +6202,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                   </div>
                   <div>
                     <label className="text-xs text-blue-400 font-bold">STARTING SKILLS</label>
-                    <input placeholder="driving, hacking, first aid..." className="w-full bg-[#111827] border border-[#374151] p-2 text-white rounded mt-1"
+                    <input placeholder="driving, cooking, first aid..." className="w-full bg-[#111827] border border-[#374151] p-2 text-white rounded mt-1"
                       value={char.skills} onChange={e => setChar({ ...char, skills: e.target.value })} />
                   </div>
                   <div>
@@ -6233,7 +6236,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 {nameError && <p className="text-red-400 text-xs mt-4">{nameError}</p>}
                 <div className="flex gap-3 mt-6">
                   <button type="button" onClick={() => setStep(1)} className="px-4 py-2 border border-gray-700 rounded">BACK</button>
-                  <button type="button" onClick={submit} className="flex-1 bg-blue-600 text-white font-bold py-2 rounded">START WORLD</button>
+                  <button type="button" onClick={submit} className="flex-1 bg-blue-600 text-white font-bold py-2 rounded">BEGIN LIFE</button>
                 </div>
               </>
             )}
@@ -6266,7 +6269,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
         <div className="ss-flow min-h-screen w-full text-gray-300 p-4 flex items-center justify-center">
           <div className="max-w-2xl w-full bg-[#0a0a0c] border border-[#2a2d3d] p-6 shadow-2xl relative">
             <div className="absolute top-0 left-0 w-full h-1 bg-blue-600"></div>
-            <h2 className="text-xl font-bold text-white mb-6 border-b border-[#2a2d3d] pb-3">DEPARTMENT OF RECORDS</h2>
+            <h2 className="text-xl font-bold text-white mb-6 border-b border-[#2a2d3d] pb-3">CREATE A LIFE</h2>
             <form onSubmit={submit} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
@@ -6444,7 +6447,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
               </div>
               {(n.backstory || n.dossier || n.origin) && (
                 <div className="bg-gray-900 p-3 rounded border border-cyan-900/40 text-xs space-y-2">
-                  <div className="text-[10px] text-cyan-500 uppercase font-bold">Dossier / Backstory</div>
+                  <div className="text-[10px] text-cyan-500 uppercase font-bold">Life story</div>
                   {n.backstory && <p className="text-gray-300 leading-relaxed">{n.backstory}</p>}
                   {n.dossier && <p className="text-gray-500 italic leading-relaxed">{n.dossier}</p>}
                   <div className="grid grid-cols-1 gap-1 text-[10px] text-gray-400 pt-1">
@@ -6469,7 +6472,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
               <div>
                 <div className="text-[10px] text-gray-500 uppercase font-bold mb-2">Skills</div>
                 {(n.skills || []).length === 0
-                  ? <div className="text-gray-600 text-xs">No intel on skills</div>
+                  ? <div className="text-gray-600 text-xs">No known skills</div>
                   : (n.skills || []).map(s => (
                     <div key={s.name || s} className="flex justify-between bg-gray-900 p-2 rounded border border-gray-800 mb-1 text-xs">
                       <span className="text-gray-200">{s.name || s}</span>
@@ -6486,7 +6489,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                   ))}
               </div>
               {n.lastSeen && (
-                <div className="text-[9px] text-gray-600">Last intel update: {new Date(n.lastSeen).toLocaleString()}</div>
+                <div className="text-[9px] text-gray-600">Last seen: {new Date(n.lastSeen).toLocaleString()}</div>
               )}
             </div>
             {!n.deceased && (
@@ -6502,7 +6505,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 <button onClick={() => onGoNpc && onGoNpc(n)}
                   className="bg-gray-800 border border-gray-700 text-gray-300 text-xs font-bold py-2 rounded">Go to them</button>
                 <button onClick={() => onSwitchNpc && onSwitchNpc(n)}
-                  className="bg-gray-800 border border-gray-700 text-gray-300 text-xs font-bold py-2 rounded col-span-2">Switch identity</button>
+                  className="bg-gray-800 border border-gray-700 text-gray-300 text-xs font-bold py-2 rounded col-span-2">Live as them</button>
               </div>
             )}
           </div>
@@ -6546,7 +6549,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
               <div className="space-y-3">
                 <div className="bg-gray-900 p-3 rounded border border-gray-800 text-xs space-y-2">
                   <div className="text-[10px] text-gray-500 uppercase font-bold">Identity</div>
-                  <div className="text-gray-300">Background: {charData?.backgroundId || '-'} - {charData?.backgroundDetails || 'No dossier'}</div>
+                  <div className="text-gray-300">Background: {charData?.backgroundId || '-'} - {charData?.backgroundDetails || 'No details'}</div>
                   <div className="text-gray-400"><span className="text-gray-500">Appearance:</span> {charData?.appearance || 'Not recorded'}</div>
                   <div className="text-gray-400"><span className="text-gray-500">Wearing:</span> {charData?.clothing || 'Not recorded'}</div>
                   <div className="text-gray-400"><span className="text-gray-500">Personality:</span> {charData?.personality || 'Not recorded'}</div>
@@ -6557,7 +6560,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 </div>
                 {(charData?.backstory || charData?.liveBio) && (
                   <div className="bg-gray-900 p-3 rounded border border-cyan-900/40 text-xs space-y-2">
-                    <div className="text-[10px] text-cyan-500 uppercase font-bold">Backstory</div>
+                    <div className="text-[10px] text-cyan-500 uppercase font-bold">Life story</div>
                     {charData?.backstory && <p className="text-gray-300 leading-relaxed">{charData.backstory}</p>}
                     {charData?.liveBio && (
                       <>
@@ -6622,7 +6625,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                   const people = (npcs || []).filter(n => n && isRealPersonName(n.name));
                   return (
                     <>
-                      <div className="text-[10px] text-gray-500 mb-1">Live intel · {people.length} people</div>
+                      <div className="text-[10px] text-gray-500 mb-1">People in your world · {people.length}</div>
                       {people.length === 0
                         ? <div className="text-gray-600 text-center py-6 text-sm">No contacts yet - meet people in the world</div>
                         : people.map(n => (
@@ -7443,7 +7446,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
           });
           if (!p.socialProfiles) p.socialProfiles = {};
           if (!p.socialProfiles[author]) {
-            p.socialProfiles[author] = { handle, bio: 'Street survivor.', friends: [], location: location || 'City', posts: [] };
+            p.socialProfiles[author] = { handle, bio: 'Living life.', friends: [], location: location || 'City', posts: [] };
           }
           p.socialProfiles[author].posts = [composePost.trim(), ...(p.socialProfiles[author].posts || [])].slice(0, 20);
         });
@@ -7715,8 +7718,8 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 <div className="px-4 pt-2 text-[10px] text-white/50">{era.os} · {device?.name || era.label}</div>
                 {phoneBeat && (
                   <button type="button" className="ss-banner" onClick={() => setView('messages')}>
-                    <b>Live from the city</b>
-                    <span>{String(phoneBeat.narrative || 'The street moved.').slice(0, 140)}</span>
+                    <b>Live from the world</b>
+                    <span>{String(phoneBeat.narrative || 'The world moved on.').slice(0, 140)}</span>
                   </button>
                 )}
                 <div className="grid grid-cols-4 gap-y-5 gap-x-1 p-4 content-start flex-1">
@@ -7741,8 +7744,8 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 <button type="button" className="ss-android-search mx-4 mt-3" onClick={() => setView('browser')}>Search or type URL</button>
                 {phoneBeat && (
                   <button type="button" className="ss-banner" onClick={() => setView('messages')}>
-                    <b>Live from the city</b>
-                    <span>{String(phoneBeat.narrative || 'The street moved.').slice(0, 140)}</span>
+                    <b>Live from the world</b>
+                    <span>{String(phoneBeat.narrative || 'The world moved on.').slice(0, 140)}</span>
                   </button>
                 )}
                 <div className="grid grid-cols-4 gap-y-4 gap-x-1 p-4 content-start flex-1">
@@ -8533,8 +8536,8 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                     if (!dest) return;
                     onAction(`[RIDESHARE] Player requests a RideCity car from ${location || 'here'} to ${dest}. Name the driver, quote the fare from the player's cash, and if they take the ride, move the player and text them from the driver.`, true);
                   }} className="w-full bg-white text-black font-bold rounded-2xl py-3">Request ride</button>
-                  <div className="ss-transcript">{phoneBeat && /RIDESHARE/.test(phoneBeat.command || '') ? phoneBeat.narrative : 'Drivers answer through the city. A request changes where you are.'}</div>
-                  <div className="text-[11px] text-gray-400">Fare comes out of cash when the city says the ride happened. Your scene updates to the drop-off.</div>
+                  <div className="ss-transcript">{phoneBeat && /RIDESHARE/.test(phoneBeat.command || '') ? phoneBeat.narrative : 'Drivers answer in the world. A request changes where you are.'}</div>
+                  <div className="text-[11px] text-gray-400">Fare comes out of cash when the ride happens. Your scene updates to the drop-off.</div>
                 </div>
               </div>
             )}
@@ -8564,7 +8567,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 {headerBack('Neural')}
                 <div className="p-4 space-y-3 flex-1 overflow-y-auto">
                   <div className="text-[10px] tracking-[0.25em] text-cyan-300">CORTICAL LINK · {year}</div>
-                  <p className="text-sm text-cyan-50/80">The link is live. Think something and the city answers.</p>
+                  <p className="text-sm text-cyan-50/80">The link is live. Think something and the world answers.</p>
                   <input value={inputVal} onChange={e => setInputVal(e.target.value)} placeholder="Think it..."
                     className="w-full bg-black/40 border border-cyan-800 rounded-xl px-3 py-2 text-sm outline-none" />
                   <button type="button" className="w-full border border-cyan-600 py-2 text-xs font-bold" onClick={() => {

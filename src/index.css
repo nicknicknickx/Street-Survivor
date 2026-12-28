@@ -54,9 +54,10 @@ button, input, select, textarea { font-family: inherit; }
   inset: 0;
   background:
     linear-gradient(180deg, rgba(7, 8, 11, 0.2), rgba(7, 8, 11, 0.72) 70%, #07080b),
-    url('/logo.jpg') center 18% / 980px auto no-repeat;
+    radial-gradient(900px 600px at 25% 35%, rgba(121, 224, 210, 0.12), transparent 60%),
+    radial-gradient(800px 600px at 80% 70%, rgba(231, 166, 74, 0.12), transparent 60%);
   filter: saturate(0.85);
-  opacity: 0.45;
+  opacity: 0.8;
   pointer-events: none;
 }
 .ss-title-bg::after {
@@ -493,7 +494,7 @@ button.ss-chip { cursor: pointer; }
   margin-bottom: 16px;
 }
 .ss-flow-brand img { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
-.ss-flow-brand b { display: block; color: white; letter-spacing: 0.08em; text-transform: uppercase; font-family: "Bebas Neue", sans-serif; font-size: 28px; font-weight: 400; line-height: 1; }
+.ss-flow-brand b { display: block; color: white; letter-spacing: -0.01em; font-family: Outfit, system-ui, sans-serif; font-size: 28px; font-weight: 750; line-height: 1.1; }
 .ss-flow-brand span { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; }
 .ss-phone-close {
   position: absolute;
