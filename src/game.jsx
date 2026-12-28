@@ -6571,8 +6571,8 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             <div className="min-w-0 flex-1">
               <div className="text-xl font-bold text-white uppercase">{playerName}</div>
               <div className="text-gray-500 text-xs">DOB: {charData?.dob || '-'} · SSN: {charData?.ssn || '-'}</div>
-              <button type="button" className="text-[10px] text-cyan-400 mt-0.5 text-left" onClick={() => onLookPlace && onLookPlace()}>📍 {location || 'Unknown'}</button>
-              <button type="button" className="text-[10px] text-gray-400 text-left" onClick={() => onLookSelf && onLookSelf()}>Activity: {charData?.current_activity || 'Active in scene'} · Mood: {charData?.mood || healthData?.mental_status || 'Steady'}</button>
+              <button type="button" className="block text-[10px] text-cyan-400 mt-0.5 text-left" onClick={() => onLookPlace && onLookPlace()}>📍 {location || 'Unknown'}</button>
+              <button type="button" className="block mt-0.5 text-[10px] text-gray-400 text-left" onClick={() => onLookSelf && onLookSelf()}>Activity: {charData?.current_activity || 'Active in scene'} · Mood: {charData?.mood || healthData?.mental_status || 'Steady'}</button>
               <div className="text-green-400 font-bold mt-1">FUNDS: ${Number(stats?.money || 0).toFixed(2)}</div>
               <div className="flex gap-3 mt-1 text-xs">
                 <span className="text-orange-500">HEAT {stats?.heat || 0}</span>
