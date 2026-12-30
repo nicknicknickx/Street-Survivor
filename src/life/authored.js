@@ -4,6 +4,8 @@ import { eraFor } from './eras.js';
 import { routineAt, placeIn } from './routine.js';
 import { relationPerson, toNpc, startingItems } from './generate.js';
 import { addictionLabels, lifeSuggestions, startCommand } from './profile.js';
+import { withPersonRecord, personRecord } from '../world/person.js';
+import { institutionsFor } from '../world/institutions.js';
 
 // Turn an authored profile into the same start payload a random life produces.
 export function startFromAuthored(built, { seed } = {}) {
@@ -23,7 +25,7 @@ export function startFromAuthored(built, { seed } = {}) {
       npc.backstory = `${p.name} is ${p.age} and ${retired ? 'retired' : 'looking for work'}.`;
     }
     if (p.howMet) npc.notes = `${p.name} is ${selfName}'s ${p.relation}, ${p.howMet}.`;
-    return npc;
+    return withPersonRecord(npc, { year, location });
   });
   const familyNames = profile.family.map(f => f.name);
   people.forEach(p => {
@@ -37,7 +39,7 @@ export function startFromAuthored(built, { seed } = {}) {
   const ctx = { era, region: location, year, namer };
   for (let i = 0; i < 3; i++) {
     const n = relationPerson(rng, ctx, { relation: 'acquaintance', age: rng.int(22, 65), closeness: rng.int(5, 25) });
-    people.push(toNpc(n, when, selfName));
+    people.push(withPersonRecord(toNpc(n, when, selfName), { year, location }));
   }
 
   // Where the character already is at the chosen start time.
@@ -54,6 +56,16 @@ export function startFromAuthored(built, { seed } = {}) {
     }
   }
   profile.moment = { location: placeIn(slot.place, location) === slot.place ? slot.place : slot.place, activity: slot.activity, mood: slot.mood, time: when.toISOString(), with: companion };
+
+  profile.personRecord = profile.personRecord || personRecord({
+    name: selfName,
+    age: profile.identity.age,
+    likes: profile.likes,
+    dislikes: profile.dislikes,
+    origin: profile.identity.birthplace,
+    role: profile.job?.title,
+    hustle: profile.hustle?.activity
+  }, { year, location });
 
   const id = profile.identity;
   const occupation = profile.job?.title || (profile.employment === 'retired' ? 'Retired' : 'Unemployed');
@@ -83,7 +95,11 @@ export function startFromAuthored(built, { seed } = {}) {
     year,
     location: profile.moment.location,
     money: profile.finances.cashOnHand,
-    lifeProfile: profile
+    lifeProfile: profile,
+    personRecord: profile.personRecord,
+    idLabel: profile.personRecord?.idLabel,
+    ssn: profile.personRecord?.idNumber || '',
+    demeanor: profile.personRecord?.demeanor
   };
   return {
     profile,
@@ -113,7 +129,8 @@ export function startFromAuthored(built, { seed } = {}) {
     contextPrompts: lifeSuggestions(charData, profile.moment.location),
     worldSettings: {
       year, startingLocation: location, techLevel: era.id, tone: 'realistic',
-      worldLore: built.worldLore || '', localLore: built.localLore || ''
+      worldLore: built.worldLore || '', localLore: built.localLore || '',
+      institutions: institutionsFor({ year, location })
     },
     command: startCommand(profile)
   };

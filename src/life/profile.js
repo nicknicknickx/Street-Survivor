@@ -215,6 +215,7 @@ export function profileForNpc(npc, cast, world) {
     goals: profile.goals.filter(g => !/stable place|steady work|Leave the|Advance as|Repair things/.test(g)).concat(npc.drive ? [`Keep going: ${npc.drive}`] : []),
     routine: npc.routine || profile.routine,
     summary: npc.backstory || `${name} is ${age}.`,
-    moment: null
+    moment: null,
+    personRecord: npc.personRecord || null
   };
 }
