@@ -1851,6 +1851,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const processCommandRef = useRef(null);
       const liveRef = useRef({});
       const cityCastRef = useRef([]);
+      const worldSettingsRef = useRef(null);
       const entitiesRef = useRef(entities);
       const processingRef = useRef(false);
       const pendingCommandRef = useRef(null);
@@ -1931,7 +1932,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           incomingCall: (t.phoneData && t.phoneData.incomingCall) || null,
           owner: (t.phoneData && t.phoneData.owner) || null
         };
-        const civicWorld = worldFromState({ gameTime: t.gameTime, worldSettings: t.worldSettings, charData: t.charData, location: t.location });
+        const civicWorld = worldFromState({ gameTime: t.gameTime, worldSettings: t.worldSettings || worldSettingsRef.current, charData: t.charData, location: t.location });
         const liveChar = enrichChar(t.charData || {}, civicWorld);
         setCharData(liveChar);
         setStats({ ...INITIAL_STATS, ...(t.stats || {}) });
@@ -4442,9 +4443,10 @@ LINKS:
             );
           }
         }, 450);
+        const nextWorld = life ? life.worldSettings : (characterInfo.worldSettings || window.__worldSettings || null);
+        worldSettingsRef.current = nextWorld;
         applyEntityState(fresh, eid);
         setWorldYear(startYear);
-        const nextWorld = life ? life.worldSettings : (characterInfo.worldSettings || window.__worldSettings || null);
         rememberWorld({ year: startYear, location: nextWorld?.startingLocation || characterInfo.location });
         setWorldSettings(nextWorld);
         setAppState('playing');
@@ -4467,6 +4469,7 @@ LINKS:
       };
 
       const loadGame = (save) => {
+        worldSettingsRef.current = save.worldSettings || null;
         setActiveSaveId(save.id);
         // Prefer multi-entity map if present
         if (save.entities && typeof save.entities === 'object' && Object.keys(save.entities).length > 0) {
@@ -4512,6 +4515,7 @@ LINKS:
           applyEntityState(snap, eid);
           if (snap.gameTime) setWorldYear(new Date(snap.gameTime).getFullYear());
         }
+        worldSettingsRef.current = save.worldSettings || null;
         if (save.worldSettings) setWorldSettings(save.worldSettings);
         setAppState('playing');
         setTimeout(() => {

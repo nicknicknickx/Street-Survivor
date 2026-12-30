@@ -53,6 +53,9 @@ test('institutions match the year and stay predictive after 2026', () => {
   assert.equal(countryOf('Indianapolis, Indiana'), 'United States');
   assert.equal(countryOf('Tbilisi, Georgia'), 'Georgia');
   assert.equal(countryOf('Atlanta, Georgia'), 'United States');
+  assert.equal(countryOf('Melbourne, Florida'), 'United States');
+  assert.equal(countryOf('Perth, Scotland'), 'United Kingdom');
+  assert.equal(countryOf('Melbourne, Australia'), 'Australia');
   assert.equal(institutionsFor({ year: 2018, location: 'London, England' }).government.leader.name, 'the officeholder of that year');
   assert.equal(institutionsFor({ year: 0, location: 'Rome' }).year, 0);
   assert.equal(personRecord({ name: 'Ada Cole', age: 40 }, { year: 0, location: 'Rome' }).idLabel, 'No official ID');

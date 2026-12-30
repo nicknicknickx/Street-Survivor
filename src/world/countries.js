@@ -48,10 +48,14 @@ const COUNTRIES = [
   ['Thailand', /thailand|bangkok/i]
 ];
 
+const AUSTRALIA_EXPLICIT = /\baustralia\b|new south wales|queensland/i;
+
 export function countryOf(location) {
   const text = String(location || '');
-  const hit = COUNTRIES.find(([, re]) => re.test(text));
-  return hit ? hit[0] : null;
+  const hits = COUNTRIES.filter(([, re]) => re.test(text)).map(([name]) => name);
+  if (!hits.length) return null;
+  if (hits[0] === 'Australia' && hits.length > 1 && !AUSTRALIA_EXPLICIT.test(text)) return hits.find(name => name !== 'Australia');
+  return hits[0];
 }
 
 export function readYear(year, fallback = new Date().getFullYear()) {

@@ -21,7 +21,6 @@ export function worldFromState({ gameTime, worldSettings, charData, location } =
     : Math.trunc(Number(worldSettings?.year || charData?.lifeProfile?.world?.year || charData?.year));
   const place = worldSettings?.startingLocation
     || charData?.lifeProfile?.world?.location
-    || live.location
     || charData?.location
     || location
     || '';
