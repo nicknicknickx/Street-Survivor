@@ -49,6 +49,16 @@ test('institutions match the year and stay predictive after 2026', () => {
   assert.ok(nowUs.laws.some(l => /21/.test(l.rule)));
   assert.equal(usPresident(1863), 'Abraham Lincoln');
   assert.equal(countryOf('Berlin, Germany'), 'Germany');
+  assert.equal(countryOf('Sydney, New South Wales, Australia'), 'Australia');
+  assert.equal(countryOf('Indianapolis, Indiana'), 'United States');
+  assert.equal(countryOf('Tbilisi, Georgia'), 'Georgia');
+  assert.equal(countryOf('Atlanta, Georgia'), 'United States');
+  assert.equal(institutionsFor({ year: 2018, location: 'London, England' }).government.leader.name, 'the officeholder of that year');
+  assert.equal(institutionsFor({ year: 0, location: 'Rome' }).year, 0);
+  assert.equal(personRecord({ name: 'Ada Cole', age: 40 }, { year: 0, location: 'Rome' }).idLabel, 'No official ID');
+  const dry = institutionsFor({ year: 1925, location: 'Chicago, Illinois' });
+  assert.equal(dry.laws.filter(l => l.topic === 'alcohol').length, 1);
+  assert.match(dry.laws.find(l => l.topic === 'alcohol').rule, /Prohibition/);
 
   const future = institutionsFor({ year: 2999, location: 'Denver, Colorado' });
   assert.equal(future.predicted, true);

@@ -1,4 +1,4 @@
-import { countryOf, LEADERS_2026, usPresident } from './countries.js';
+import { countryOf, LEADERS_2026, usPresident, readYear } from './countries.js';
 
 export const INSTITUTIONS_VERSION = 1;
 
@@ -28,10 +28,13 @@ function leaderFor(year, country) {
     if (name) return { title: 'President', name, factual: true };
     if (year >= 1776) return { title: 'Continental Congress', name: 'the wartime congress', factual: true };
   }
-  if (country && year >= 2015 && LEADERS_2026[country]) {
+  if (country && year === 2026 && LEADERS_2026[country]) {
     const l = LEADERS_2026[country];
-    if (/^the sitting/.test(l.name)) return { title: l.title, name: 'the sitting officeholder', factual: false, note: 'The exact officeholder depends on the date.' };
-    return { title: l.title, name: l.name, factual: year >= 2024, note: year < 2024 ? 'Current officeholder; earlier officeholders in this decade are not listed.' : undefined };
+    return { title: l.title, name: l.name, factual: true };
+  }
+  if (country && year >= 2015 && year < 2026 && LEADERS_2026[country]) {
+    const l = LEADERS_2026[country];
+    return { title: l.title, name: 'the officeholder of that year', factual: false, note: 'The 2026 officeholder is known; earlier years in this decade are not filled in with that name.' };
   }
   const gov = governmentFor(year, country);
   return { title: gov.office, name: 'the officeholder of the time', factual: false, note: 'Named leaders for this place and year are left to the game master, who is told to use real history.' };
@@ -69,8 +72,8 @@ function lawsFor(year, country) {
     const driveAge = country === 'United States' ? 16 : 18;
     add('driving', year >= 1903 ? `Driving requires a license, generally from about age ${driveAge}, and traffic laws are enforced.` : 'Early motor vehicles face new registration rules.', 1903);
   }
-  if (year >= 1800) add('alcohol', year >= 1984 && country === 'United States' ? 'Drinking age is 21.' : year < 1920 ? 'Alcohol is legal with local licensing.' : 'Alcohol sales are licensed and age-limited.', null);
   if (country === 'United States' && year >= 1920 && year < 1933) add('alcohol', 'Prohibition: manufacture and sale of alcohol are banned nationwide.', 1920);
+  else if (year >= 1800) add('alcohol', year >= 1984 && country === 'United States' ? 'Drinking age is 21.' : year < 1920 ? 'Alcohol is legal with local licensing.' : 'Alcohol sales are licensed and age-limited.', null);
   if (year >= 1900) {
     if (country === 'United States') add('drugs', year >= 1971 ? 'Federal controlled-substance law bans most recreational drugs; cannabis rules vary by state.' : 'Federal drug controls are expanding.', 1914);
     else add('drugs', 'Recreational drugs are generally illegal, with penalties that vary by country.', null);
@@ -96,7 +99,7 @@ function economyFor(year, country) {
 }
 
 export function institutionsFor({ year, location }) {
-  const y = Math.trunc(Number(year)) || new Date().getFullYear();
+  const y = readYear(year);
   const place = String(location || '').trim();
   const country = countryOf(place);
   const gov = governmentFor(y, country);

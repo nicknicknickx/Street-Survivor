@@ -2,16 +2,17 @@
 // Leaders are factual through 2026. Later years are predictions made by institutions.js.
 
 const COUNTRIES = [
-  ['United States', /united states|\busa\b|\bus\b|america|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|denver|chicago|atlanta|portland|austin|boston|seattle|miami|houston|phoenix|philadelphia|los angeles|san francisco|las vegas/i],
-  ['Canada', /canada|toronto|vancouver|montreal|ottawa|calgary|quebec|ontario|alberta/i],
-  ['United Kingdom', /united kingdom|\buk\b|england|scotland|wales|london|manchester|birmingham|glasgow|edinburgh|liverpool/i],
-  ['Ireland', /ireland|dublin|cork/i],
-  ['Australia', /australia|sydney|melbourne|brisbane|perth/i],
+  ['Australia', /\baustralia\b|sydney|melbourne|brisbane|perth|new south wales|queensland|victoria,\s*australia/i],
+  ['Georgia', /\brepublic of georgia\b|tbilisi|kutaisi/i],
+  ['United States', /united states|\busa\b|\bus\b|america|alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|\bgeorgia\b|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|denver|chicago|atlanta|portland|austin|boston|seattle|miami|houston|phoenix|philadelphia|los angeles|san francisco|las vegas|indianapolis/i],
+  ['Canada', /\bcanada\b|toronto|vancouver|montreal|ottawa|calgary|quebec|ontario|alberta/i],
+  ['United Kingdom', /united kingdom|\buk\b|england|scotland|\bwales\b|london|manchester|birmingham|glasgow|edinburgh|liverpool/i],
+  ['Ireland', /\bireland\b|dublin|cork/i],
   ['New Zealand', /new zealand|auckland|wellington/i],
   ['Japan', /japan|tokyo|osaka|kyoto|sapporo|yokohama/i],
   ['China', /china|beijing|shanghai|shenzhen|guangzhou/i],
   ['South Korea', /korea|seoul|busan/i],
-  ['India', /india|delhi|mumbai|bangalore|bengaluru|kolkata|chennai|hyderabad/i],
+  ['India', /\bindia\b|delhi|mumbai|bangalore|bengaluru|kolkata|chennai|hyderabad/i],
   ['Pakistan', /pakistan|karachi|lahore|islamabad/i],
   ['Mexico', /mexico|guadalajara|monterrey/i],
   ['Brazil', /brazil|rio de janeiro|paulo|brasilia/i],
@@ -51,6 +52,12 @@ export function countryOf(location) {
   const text = String(location || '');
   const hit = COUNTRIES.find(([, re]) => re.test(text));
   return hit ? hit[0] : null;
+}
+
+export function readYear(year, fallback = new Date().getFullYear()) {
+  if (year === '' || year == null) return fallback;
+  const y = Math.trunc(Number(year));
+  return Number.isFinite(y) ? y : fallback;
 }
 
 // Head of state or government as of 2026. Used for 2015-2026 and as the baseline for predictions.

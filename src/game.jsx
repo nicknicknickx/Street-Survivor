@@ -962,7 +962,7 @@ import CivicPanel from './world/CivicPanel.jsx';
     }
 
     function seedCityCast(year, playerName, startLocation, when) {
-      const y = Number(year) || 2026;
+      const y = Number.isFinite(Number(year)) ? Math.trunc(Number(year)) : 2026;
       const roles = eraRolePool(y);
       usedNames.clear();
       const used = [String(playerName || '').toLowerCase(), String(playerName || '').trim().split(/\s+/)[0].toLowerCase()].filter(Boolean);
@@ -4271,7 +4271,12 @@ LINKS:
             current_activity: person.current_activity || 'Living their day',
             liveBio: liveNpcBrief(person, when, year),
             isNpc: true,
-            sourceNpc: person.name
+            sourceNpc: person.name,
+            age: person.age,
+            demeanor: person.demeanor,
+            personRecord: person.personRecord,
+            idLabel: person.personRecord?.idLabel,
+            ssn: person.personRecord?.idNumber || ''
           },
           stats: { ...INITIAL_STATS, money: 18 + (seedFromName(person.name) % 140) },
           healthData: {
@@ -4335,6 +4340,7 @@ LINKS:
         const eid = `ent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         const saveId = options.saveId || activeSaveId || `save_${Date.now()}`;
 
+        rememberWorld({ year: startYear, location: (life ? life.worldSettings?.startingLocation : null) || characterInfo.location || characterInfo.worldSettings?.startingLocation });
         const who = ensureNpcBackstory({
           name: whoName,
           role: characterInfo.backgroundDetails || characterInfo.backgroundId,

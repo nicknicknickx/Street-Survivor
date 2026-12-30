@@ -21,7 +21,7 @@ export default function CivicPanel({ institutions: inst }) {
       </section>
       <section className="bg-gray-900 border border-gray-800 rounded p-3 space-y-1">
         <h3 className="text-[10px] text-amber-400 uppercase font-bold">Laws</h3>
-        {inst.laws?.map(l => <div key={l.topic} className="text-gray-300"><span className="text-gray-500 capitalize">{l.topic}: </span>{l.rule}</div>)}
+        {inst.laws?.map((l, i) => <div key={`${l.topic}-${i}`} className="text-gray-300"><span className="text-gray-500 capitalize">{l.topic}: </span>{l.rule}</div>)}
       </section>
       <section className="bg-gray-900 border border-gray-800 rounded p-3 space-y-1">
         <h3 className="text-[10px] text-amber-400 uppercase font-bold">Economy</h3>

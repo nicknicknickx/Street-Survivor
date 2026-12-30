@@ -1,4 +1,4 @@
-import { countryOf } from './countries.js';
+import { countryOf, readYear } from './countries.js';
 import { seededRng } from './rng.js';
 
 export const PERSON_VERSION = 1;
@@ -68,7 +68,7 @@ function criminalRecord(rng, person, year) {
 // Build a stable personal record. Same name, year, and place always give the same person.
 export function personRecord(person, world = {}) {
   const name = String(person?.name || 'Unknown').trim();
-  const year = Math.trunc(Number(world.year)) || new Date().getFullYear();
+  const year = readYear(world.year);
   const location = String(world.location || '').trim();
   const rng = seededRng(`person:${name.toLowerCase()}:${year}:${location.toLowerCase()}`);
   const age = Number(person?.age) || null;
