@@ -4,6 +4,8 @@ import { applyRoutine } from './life/routine.js';
 import { gmProfileContext, anchorStartResponse, syncProfile, orderByCloseness, lifeSuggestions, profileFor, relationOf, profileForNpc, addictionLabels } from './life/profile.js';
 import LifeProfilePanel from './life/LifeProfilePanel.jsx';
 import RandomLifeSetup from './life/RandomLifeSetup.jsx';
+import LifeCreator from './life/LifeCreator.jsx';
+import { startFromAuthored } from './life/authored.js';
 
 
     
@@ -1799,6 +1801,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
     // ========== MAIN APP ==========
     function App() {
       const [appState, setAppState] = useState('menu');
+      const [createTarget, setCreateTarget] = useState('new');
       const [keyRev, setKeyRev] = useState(0);
       const [apiReady, setApiReady] = useState(false);
       const [phoneBeat, setPhoneBeat] = useState(null);
@@ -4327,7 +4330,10 @@ LINKS:
         if (phone) phone.devicePhoneData = deepClone(startPhone);
         const startWhen = life ? life.when : new Date(startYear, 9, 17, 8, 0, 0);
         const startLoc = characterInfo.location || 'City Limits';
-        if (life) {
+        if (life && options.addToWorld) {
+          const knownNames = new Set((cityCastRef.current || []).map(n => String(n?.name || '').toLowerCase()));
+          cityCastRef.current = [...(cityCastRef.current || []), ...deepClone(life.people).filter(n => !knownNames.has(String(n.name).toLowerCase()))];
+        } else if (life) {
           cityCastRef.current = deepClone(life.people);
         } else if (!cityCastRef.current.length || options.skipSnapshotCurrent) {
           cityCastRef.current = seedCityCast(startYear, whoName, startLoc, startWhen);
@@ -4575,6 +4581,7 @@ LINKS:
               setActiveSaveId(null);
               setCharData(null);
               cityCastRef.current = [];
+              setCreateTarget('new');
               setAppState('create');
             }}
             onRandom={() => { if (apiReady) setAppState('random'); }}
@@ -4591,18 +4598,32 @@ LINKS:
         return <RandomLifeSetup onStart={handleRandomLife} onCancel={() => setAppState('menu')} />;
       }
       if (appState === 'create') {
+        const adding = createTarget === 'add' && Object.keys(entities).length > 0;
+        const reserved = adding ? (cityCastRef.current || []).map(n => n?.name).filter(Boolean) : [];
         return (
-          <WorldCreation
-            onComplete={(world, character) => {
-              // Store world settings, then start character
-              window.__worldSettings = world;
-              if (Object.keys(entities).length > 0 || activeEntityId) {
-                addNewEntity({ ...character, location: world.startingLocation, year: world.year, worldSettings: world });
+          <LifeCreator
+            reservedNames={reserved}
+            lockedWorld={adding ? (worldSettings?.year ? { year: worldSettings.year, location: worldSettings.startingLocation || location } : null) : null}
+            submitLabel={adding ? 'ADD TO THIS WORLD' : 'BEGIN LIFE'}
+            onStart={(built) => {
+              const lifeStart = startFromAuthored(built);
+              const year = lifeStart.profile.world.year;
+              const who = `${lifeStart.charData.firstName} ${lifeStart.charData.lastName}`;
+              const handset = year >= 1870 ? eraHandsetName(year, seedFromName(who)) : null;
+              const items = [...(handset ? [{ name: handset, type: 'device', desc: `${lifeStart.charData.firstName}'s ${handset}.` }] : []), ...lifeStart.items];
+              if (adding) {
+                addNewEntity({ ...lifeStart.charData, items }, { lifeStart, addToWorld: true });
               } else {
-                startNewGame({ ...character, location: world.startingLocation, year: world.year, worldSettings: world });
+                const saveId = `save_${Date.now()}`;
+                setActiveSaveId(saveId);
+                setEntities({});
+                entitiesRef.current = {};
+                setActiveEntityId(null);
+                cityCastRef.current = [];
+                addNewEntity({ ...lifeStart.charData, items }, { saveId, baseEntities: {}, skipSnapshotCurrent: true, lifeStart });
               }
             }}
-            onCancel={() => setAppState(Object.keys(entities).length > 0 && charData ? 'playing' : 'menu')}
+            onCancel={() => setAppState(adding && charData ? 'playing' : 'menu')}
           />
         );
       }
@@ -5436,6 +5457,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
                                 saveGame({ ...next[activeEntityId], activeEntityId, entities: next });
                               }
                               setActiveModal(null);
+                              setCreateTarget('add');
                               setAppState('create');
                             }}
                             className="text-[11px] px-3 py-1.5 rounded border border-green-800 text-green-500 hover:bg-green-950/30 font-bold"
@@ -5697,7 +5719,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
             <p className="ss-kicker">Welcome to Lxfe</p>
             <p className="ss-tag">Live a whole life. Every person, job, relationship, and consequence unfolds in a world that keeps moving around you.</p>
             <div className="ss-actions">
-              <button className="ss-btn" disabled={blocked} onClick={onNew}>New life <small>{blocked ? 'Save a Groq key first' : 'Build a world, then a person'}</small></button>
+              <button className="ss-btn" disabled={blocked} onClick={onNew}>New life <small>{blocked ? 'Save a Groq key first' : 'Choose the world, then author a whole life'}</small></button>
               <button className="ss-btn" disabled={blocked} onClick={onRandom}>Random life <small>{blocked ? 'Save a Groq key first' : 'Step into someone\'s life, right where it is'}</small></button>
               <button className="ss-btn ss-btn-ghost" disabled={blocked} onClick={() => document.getElementById('ss-import')?.click()}>Load a backup <small>JSON save from Lxfe</small></button>
               <input id="ss-import" type="file" onChange={onImport} accept=".json" className="hidden" />
