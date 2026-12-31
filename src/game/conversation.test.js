@@ -280,6 +280,25 @@ test('nearest clause named speaker without listed verb is unclear', () => {
   assert.equal(line, null);
 });
 
+test('player whispered line is not synthesized as NPC reply', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias waited while Grant whispered, "I need answers right now."',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias said nothing. Grant whispered, "Stay back from the door."',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+});
+
 test('matchOutsideQuotes skips in-quote matches for later narration', () => {
   const line = synthesizeNpcReplyFromNarrative(
     'Grant stared. "Elias said the path was gone," he said. Elias Thorn whispered, "The path is still here."',

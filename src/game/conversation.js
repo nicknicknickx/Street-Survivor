@@ -257,21 +257,9 @@ function attributionClauseBeforeQuote(text, quoteIndex, quoteLen) {
 function narrativeAttributesQuoteToNpc(text, quoteIndex, quoteLen, npcFirst, playerLabels, participants) {
   const near = attributionClauseBeforeQuote(text, quoteIndex, quoteLen);
   const names = playerNameLabelsOnly(playerLabels);
-  if (playerSaidInAttributionWindow(near, names)) return false;
-  const npcPattern = new RegExp(
-    `\\b${escapeRe(npcFirst)}\\b[^.]{0,28}\\b(said|asks|replied|whispers|whispered|mutters|muttered|yells)\\b`,
-    'i'
-  );
-  if (npcPattern.test(near)) return true;
-  for (const p of participants || []) {
-    const full = String(p).trim();
-    const pf = full.split(/\s+/)[0];
-    if (pf && pf.toLowerCase() !== npcFirst.toLowerCase()) continue;
-    if (new RegExp(`\\b${escapeRe(full)}\\b[^.]{0,28}\\b(said|asks|replied|whispers|whispered|mutters|muttered)\\b`, 'i').test(near)) {
-      return true;
-    }
-  }
-  return false;
+  const npcTokens = npcAttributionTokens(npcFirst, participants);
+  const side = nearestAttributionSpeakerSide(near, names, npcTokens);
+  return side === 'npc';
 }
 
 const GENERIC_PLAYER_LABELS = new Set(['you', 'player', 'me']);
@@ -284,10 +272,60 @@ function playerNameLabelsOnly(playerLabels) {
   });
 }
 
-function playerSaidInAttributionWindow(near, nameLabels) {
-  return nameLabels.some((label) =>
-    new RegExp(`\\b${escapeRe(String(label))}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near)
+const ATTRIBUTION_SPEECH_VERBS = 'said|asks|asked|replied|whispers|whispered|mutters|muttered|yells';
+
+function attributionSpeechMatchIndex(near, name) {
+  const re = new RegExp(
+    `\\b${escapeRe(String(name))}\\b(?:\\s+[A-Za-z'\u2019-]+){0,2}\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+    'gi'
   );
+  let last = -1;
+  let m;
+  while ((m = re.exec(String(near || ''))) !== null) {
+    if (m.index != null) last = m.index;
+  }
+  return last;
+}
+
+function attributionSpeechByName(near, name) {
+  return attributionSpeechMatchIndex(near, name) >= 0;
+}
+
+function npcAttributionTokens(npcFirst, participants) {
+  const tokens = new Set();
+  if (npcFirst) tokens.add(npcFirst);
+  for (const p of participants || []) {
+    const full = String(p).trim();
+    if (full) tokens.add(full);
+    const pf = full.split(/\s+/)[0];
+    if (pf) tokens.add(pf);
+  }
+  return [...tokens];
+}
+
+/** When both player and NPC have attribution verbs in the clause, the later match wins. */
+function nearestAttributionSpeakerSide(near, nameLabels, npcTokens) {
+  let bestSide = null;
+  let bestPos = -1;
+  for (const label of nameLabels) {
+    const pos = attributionSpeechMatchIndex(near, label);
+    if (pos > bestPos) {
+      bestPos = pos;
+      bestSide = 'player';
+    }
+  }
+  for (const n of npcTokens) {
+    const pos = attributionSpeechMatchIndex(near, n);
+    if (pos > bestPos) {
+      bestPos = pos;
+      bestSide = 'npc';
+    }
+  }
+  return bestSide;
+}
+
+function playerSaidInAttributionWindow(near, nameLabels) {
+  return nameLabels.some((label) => attributionSpeechByName(near, label));
 }
 
 function stripQuotedRegions(s) {
@@ -348,11 +386,8 @@ function pronounQuoteSpeakerSide(text, quoteIndex, quoteLen, playerLabels, npcFi
   const names = playerNameLabelsOnly(playerLabels);
   const npcTokens = [participantFull, npcFirst].filter(Boolean);
   const near = attributionClauseBeforeQuote(text, quoteIndex, quoteLen);
-
-  if (playerSaidInAttributionWindow(near, names)) return 'player';
-  if (npcTokens.some((n) => new RegExp(`\\b${escapeRe(String(n))}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near))) {
-    return 'npc';
-  }
+  const attributed = nearestAttributionSpeakerSide(near, names, npcTokens);
+  if (attributed) return attributed;
 
   const nearest = clausesBeforeQuote(before).slice(-1);
   const clause = nearest[0];
@@ -372,7 +407,10 @@ function pronounQuoteSpeakerSide(text, quoteIndex, quoteLen, playerLabels, npcFi
 function playerOwnsAttributedQuote(text, quoteIndex, quoteLen, quoteText, playerLabels, npcFirst, participantFull) {
   const near = attributionClauseBeforeQuote(text, quoteIndex, quoteLen);
   const names = playerNameLabelsOnly(playerLabels);
-  if (playerSaidInAttributionWindow(near, names)) return true;
+  const npcTokens = npcAttributionTokens(npcFirst, [participantFull]);
+  const attributed = nearestAttributionSpeakerSide(near, names, npcTokens);
+  if (attributed === 'player') return true;
+  if (attributed === 'npc') return false;
   const side = pronounQuoteSpeakerSide(text, quoteIndex, quoteLen, playerLabels, npcFirst, participantFull);
   if (side === 'player') return true;
   if (side === 'npc') return false;
@@ -405,12 +443,18 @@ export function synthesizeNpcReplyFromNarrative(narrative, participants, playerL
   }
   const muttered = matchOutsideQuotes(
     text,
-    new RegExp(`${escapeRe(first)}[^.]{0,48}\\b(said|whispers|whispered|mutters|muttered|asks)[^"""]*["""']([^"""]{2,200})["""]`, 'i')
+    new RegExp(
+      `\\b${escapeRe(first)}\\b(?:\\s+[A-Za-z'\u2019-]+){0,2}\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b\\s*,?\\s*["""']([^"""]{2,200})["""]`,
+      'i'
+    )
   );
   if (muttered?.[2]) return { speaker: who, text: muttered[2].trim() };
   const said = matchOutsideQuotes(
     text,
-    new RegExp(`${escapeRe(first)}[^.]{0,40}\\b(said|whispers|mutters|asks)[,]?\\s+["""']?([^."""]{12,200})`, 'i')
+    new RegExp(
+      `\\b${escapeRe(first)}\\b(?:\\s+[A-Za-z'\u2019-]+){0,2}\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b[,]?\\s+["""']?([^."""]{12,200})`,
+      'i'
+    )
   );
   if (said?.[2]) return { speaker: who, text: said[2].trim() };
   return null;
