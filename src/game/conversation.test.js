@@ -262,6 +262,35 @@ test('unclear pronoun speaker is not guessed as NPC', () => {
   );
 });
 
+test('stripQuotedRegions preserves sentence boundaries in narration', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Elias said, "Wait." Grant stepped closer. "I need answers," he said.',
+    participants,
+    grantLabels
+  );
+  assert.ok(!line || !/I need answers/i.test(line.text));
+});
+
+test('nearest clause named speaker without listed verb is unclear', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Elias stepped closer. Grant sighed. "I need answers," he said.',
+    participants,
+    grantLabels
+  );
+  assert.equal(line, null);
+});
+
+test('matchOutsideQuotes skips in-quote matches for later narration', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Grant stared. "Elias said the path was gone," he said. Elias Thorn whispered, "The path is still here."',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /still here/i);
+});
+
 test('NPC lead-in address case still synthesizes', () => {
   const line = synthesizeNpcReplyFromNarrative(
     'Elias Thorn looked at Grant. "Grant, I was never there," he said.',
