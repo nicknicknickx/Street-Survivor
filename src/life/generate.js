@@ -31,7 +31,7 @@ export function formatDob(year, month, day) {
   return `${String(month + 1).padStart(2, '0')}/${String(day).padStart(2, '0')}/${y}`;
 }
 
-function money(era, base) {
+export function money(era, base) {
   const v = base * era.money;
   return v >= 100 ? Math.round(v) : Math.round(v * 100) / 100;
 }
@@ -41,7 +41,7 @@ function appearanceFor(rng, age) {
   return `${age}-year-old, ${rng.pick(BUILDS)}, ${hair}, ${rng.pick(FEATURES)}`;
 }
 
-function skill(name, level, source) {
+export function skill(name, level, source) {
   return {
     name,
     level,
@@ -56,7 +56,7 @@ function levelFor(rng, years) {
   return LEVELS[idx];
 }
 
-function makeRoutine(rng, era, region, { home, job, hustle, likes, homeless, seeking }) {
+export function makeRoutine(rng, era, region, { home, job, hustle, likes, homeless, seeking }) {
   const leisure = placeIn(rng.pick(era.places), region);
   const errand = placeIn(rng.pick(era.places), region);
   return {
@@ -99,7 +99,7 @@ function pickJob(rng, era, region, situation, age) {
   };
 }
 
-function relationPerson(rng, ctx, { relation, gender, age, familyName, closeness }) {
+export function relationPerson(rng, ctx, { relation, gender, age, familyName, closeness }) {
   const { era, region } = ctx;
   const g = gender || rng.pick(['woman', 'man']);
   const ident = ctx.namer.person(g, familyName);
@@ -273,7 +273,7 @@ function buildSecrets(rng, { addictions, finances, family, job }) {
   return rng.sample(pool, rng.int(1, 2));
 }
 
-function summarize(self, p) {
+export function summarize(self, p) {
   const work = p.job ? `works as ${article(p.job.title)} ${p.job.title}` : p.employment === 'retired' ? 'is retired' : 'is out of work';
   const home = p.housing.status === 'homeless' ? 'has no fixed home' : `lives in ${p.housing.description}`;
   return `${self.firstName} ${self.lastName} is ${self.age}, ${work} in ${p.world.location}, and ${home}.`;
@@ -284,13 +284,14 @@ function relationRef(person) {
     name: person.name,
     relation: person.relation,
     age: person.age,
+    gender: person.gender,
     closeness: person.closeness,
     occupation: person.role,
     ...(person.howMet ? { howMet: person.howMet } : {})
   };
 }
 
-function toNpc(person, when, owner) {
+export function toNpc(person, when, owner) {
   const slot = routineAt(person.routine, when);
   return {
     name: person.name,
@@ -483,7 +484,7 @@ export function generateLife({ year = new Date().getFullYear(), location, seed, 
   return { profile, people, when, items: startingItems(era, profile) };
 }
 
-function startingItems(era, profile) {
+export function startingItems(era, profile) {
   const items = era.items
     .filter(name => !(profile.housing.status === 'homeless' && /key|pass/i.test(name)))
     .map(name => ({ name, desc: `${profile.identity.firstName}'s ${name.toLowerCase()}.` }));
