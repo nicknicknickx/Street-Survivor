@@ -24,16 +24,27 @@ import {
   isConversationReplyTurn,
   isConversationEndCommand,
   conversationStillActive,
-  mergeGmRepairResponse
+  shouldRunConversationRepair,
+  mergeGmRepairResponse,
+  conversationSuggestionsFromGm
 } from './game/conversation.js';
 import { mergeQuestUpdates, migrateQuestsFromSave, questSummaryForGm, applyQuestDeadlines, applyQuestSettlements, questsByStatus } from './game/quests.js';
-import { pickLifeEventHook, filterActionPrompts, applyLifeEventHook } from './game/events.js';
+import {
+  pickLifeEventHook,
+  filterActionPrompts,
+  applyLifeEventHook,
+  hookRequiresPlayerChoice,
+  presentLifeEventHook,
+  playerChoseLifeEventPrompt,
+  resolveLifeEventMemoryNpc
+} from './game/events.js';
 import {
   migrateRelationshipMemories,
   recordRelationshipMemory,
   relationshipMemoriesForGm,
   ingestNpcRapportMemories,
-  detectFavorFromPlayerLine
+  detectFavorFromPlayerLine,
+  withRelationshipMemoriesOnLive
 } from './game/relationships.js';
 
 
@@ -1875,8 +1886,19 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const [conversation, setConversation] = useState(null);
       const conversationRef = useRef(null);
       const lastLifeEventHookRef = useRef(null);
-      const pendingLifeEventRef = useRef(null);
+      const turnLifeEventRef = useRef(null);
+      const stagedLifeEventRef = useRef(null);
       const [relationshipMemories, setRelationshipMemories] = useState([]);
+      const syncRelationshipMemories = (list) => {
+        const patched = withRelationshipMemoriesOnLive(liveRef.current, list);
+        const next = patched.relationshipMemories;
+        liveRef.current = patched;
+        setRelationshipMemories(next);
+        return next;
+      };
+      const clearTurnLifeEvent = () => {
+        turnLifeEventRef.current = null;
+      };
       const processCommandRef = useRef(null);
       const liveRef = useRef({});
       const cityCastRef = useRef([]);
@@ -1997,7 +2019,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         setTrackedQuestId(t.trackedQuestId || null);
         setWorldItems(Array.isArray(t.worldItems) ? t.worldItems : []);
         setConversation(t.conversation || null);
-        setRelationshipMemories(migrateRelationshipMemories(t.relationshipMemories));
+        syncRelationshipMemories(t.relationshipMemories || []);
         setWeather(t.weather || WEATHER_STATES[1]);
         setStreetEvents(Array.isArray(t.streetEvents) ? t.streetEvents : []);
         setNearbyBusinesses(Array.isArray(t.nearbyBusinesses) ? t.nearbyBusinesses : []);
@@ -2165,6 +2187,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             setApiError('Groq key required. This life does not run offline.');
             pushLog('system', 'Groq key required. Nothing was sent, and this life is paused.');
             notePausedCall('The line is still open. A Groq key is required, and this life is paused.');
+            clearTurnLifeEvent();
             return;
           }
           // OpenAI-compatible messages for Groq (history + current command)
@@ -2214,7 +2237,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               });
               if (hook) {
                 lastLifeEventHookRef.current = hook;
-                pendingLifeEventRef.current = hook;
+                turnLifeEventRef.current = hook;
                 return `life_event_hook=${hook.hook} (resolve with a concrete choice, cost, or reward in narrative and stats — not flavor only)`;
               }
               return '';
@@ -2343,6 +2366,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               linkOkRef.current = false;
               setApiError('Groq is rate-limited. This life is paused. Wait a few seconds, then retry.');
               notePausedCall('The line is still open. Groq is rate-limited, and this life is paused.');
+              clearTurnLifeEvent();
               return;
             }
             // Auth / hard failures still pause, but never dump raw API payloads into the narrative.
@@ -2352,6 +2376,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               : 'Groq did not answer. Check the network and try again.';
             setApiError(friendly.slice(0, 140));
             notePausedCall('The line is still open. Groq did not answer, and this life is paused.');
+            clearTurnLifeEvent();
             return;
           }
 
@@ -2377,6 +2402,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             setApiError('Groq answered in a form Lxfe could not use.');
             pushLog('system', 'Groq answered, but not as game data. This life is paused. Retry.');
             notePausedCall('The line is still open. Groq did not answer as game data, and this life is paused.');
+            clearTurnLifeEvent();
             return;
           }
           if (!gmResponse.narrative || typeof gmResponse.narrative !== 'string') {
@@ -2384,6 +2410,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             setApiError('Groq returned no scene.');
             pushLog('system', 'Groq returned no scene. This life is paused.');
             notePausedCall('The line is still open. Groq returned no scene, and this life is paused.');
+            clearTurnLifeEvent();
             return;
           }
           const outgoingPlace = /^\[PHONE\] Player calls /.test(String(command || ''));
@@ -2427,12 +2454,13 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                 linkOkRef.current = false;
                 setApiError('Groq did not answer the call. This life is paused.');
                 notePausedCall('The line is still open. Groq did not give their reply, and this life is paused.');
+                clearTurnLifeEvent();
                 return;
               }
             }
           }
           const liveTalkForRepair = conversationRef.current || conversation;
-          if (liveTalkForRepair?.active && isConversationReplyTurn(command) && conversationStillActive(gmResponse)) {
+          if (shouldRunConversationRepair(gmResponse, command, !!liveTalkForRepair?.active)) {
             const playerLabels = getPlayerNameLabels(liveRef.current.charData || charData);
             const participants = sanitizeConversationParticipants(
               liveTalkForRepair.participants || [],
@@ -2478,7 +2506,25 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           }
           linkOkRef.current = true;
           if (entityAtStart && liveRef.current.entityId && liveRef.current.entityId !== entityAtStart) {
+            clearTurnLifeEvent();
             return;
+          }
+
+          let lifeEventHookToApply = null;
+          let presentChoiceHook = null;
+          if (stagedLifeEventRef.current && playerChoseLifeEventPrompt(command, stagedLifeEventRef.current)) {
+            lifeEventHookToApply = stagedLifeEventRef.current;
+            stagedLifeEventRef.current = null;
+          }
+          const turnHook = turnLifeEventRef.current;
+          turnLifeEventRef.current = null;
+          if (!lifeEventHookToApply && turnHook) {
+            if (hookRequiresPlayerChoice(turnHook)) {
+              stagedLifeEventRef.current = turnHook;
+              presentChoiceHook = turnHook;
+            } else {
+              lifeEventHookToApply = turnHook;
+            }
           }
 
           currentState = {
@@ -2641,7 +2687,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                 playerLabels,
                 participants: fallbackParticipants
               });
-              if (isConversationReplyTurn(command) && conversationStillActive(gmResponse)
+              if (shouldRunConversationRepair(gmResponse, command, true)
                 && conversationNeedsNpcReply(merged, playerLabels)) {
                 const again = await groqRequest(PLAY_MODELS[0], apiKey, {
                   messages: chatMessages.concat([{
@@ -2677,7 +2723,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               const focusNpc = (liveRef.current.npcs || npcs || []).find(
                 n => String(n?.name || '').toLowerCase() === String(fallbackParticipants[0] || '').toLowerCase()
               ) || {};
-              let suggestions = filterPlayerSuggestions(c.suggestions, {
+              let suggestions = filterPlayerSuggestions(conversationSuggestionsFromGm(gmResponse), {
                 playerFirst: playerLabel,
                 participants: fallbackParticipants
               });
@@ -3035,12 +3081,23 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           let newRelationshipMemories = migrateRelationshipMemories(
             liveRef.current.relationshipMemories || relationshipMemories
           );
-          const pendingHook = pendingLifeEventRef.current;
           let newConsequences = [...(liveRef.current.consequences || consequences || [])];
-          if (pendingHook) {
-            pendingLifeEventRef.current = null;
+          const applyOneLifeEvent = (hook, { presentationOnly = false } = {}) => {
+            if (!hook) return;
+            if (presentationOnly) {
+              const pres = presentLifeEventHook(hook);
+              if (pres.livingText) {
+                const clock = newTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                setLivingEvents(ev => [{ time: clock, text: pres.livingText }, ...(ev || [])].slice(0, 16));
+                pushLog('system', `Life event — ${pres.livingText}`);
+              }
+              if (pres.prompts?.length && !(newConversation?.active)) {
+                mergedPrompts = [...pres.prompts, ...(mergedPrompts || [])].slice(0, 5);
+              }
+              return;
+            }
             const lifeFx = applyLifeEventHook(
-              pendingHook,
+              hook,
               { consequences: newConsequences },
               newTime.toISOString(),
               newTime.getTime()
@@ -3060,21 +3117,27 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               setLivingEvents(ev => [{ time: clock, text: lifeFx.livingText }, ...(ev || [])].slice(0, 16));
               pushLog('system', `Life event — ${lifeFx.livingText}`);
             }
-            const memWho = (mergedNpcs || []).find(n => n?.name)?.name
-              || (newConversation?.participants || [])[0]
-              || 'Someone in your life';
-            if (lifeFx.memory) {
+            const memWho = resolveLifeEventMemoryNpc(hook, {
+              conversationParticipant: (newConversation?.participants || [])[0],
+              npcUpdates: gmResponse.npc_updates,
+              npcName: hook.effects?.memory?.npcName
+            });
+            if (lifeFx.memory && memWho) {
               newRelationshipMemories = recordRelationshipMemory(newRelationshipMemories, {
                 npcName: memWho,
                 kind: lifeFx.memory.kind || 'note',
-                note: lifeFx.memory.note || pendingHook.hook,
+                note: lifeFx.memory.note || hook.hook,
                 at: newTime.toISOString()
               });
             }
             if (lifeFx.prompts?.length && !(newConversation?.active)) {
               mergedPrompts = [...lifeFx.prompts, ...(mergedPrompts || [])].slice(0, 5);
-              setContextPrompts(mergedPrompts);
             }
+          };
+          if (lifeEventHookToApply) {
+            applyOneLifeEvent(lifeEventHookToApply);
+          } else if (presentChoiceHook) {
+            applyOneLifeEvent(presentChoiceHook, { presentationOnly: true });
           }
 
           newRelationshipMemories = ingestNpcRapportMemories(
@@ -3144,7 +3207,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           setWorldItems(newWorld);
           setQuests(newQuests);
           setTrackedQuestId(newTracked);
-          setRelationshipMemories(newRelationshipMemories);
+          syncRelationshipMemories(newRelationshipMemories);
           setConversation(newConversation);
           if (newConversation?.active && !mergedPhone.activeCall?.with) {
             setActiveModal({ type: 'conversation' });
@@ -3301,6 +3364,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             worldItems: newWorld,
             quests: newQuests,
             conversation: newConversation,
+            relationshipMemories: newRelationshipMemories,
             location: newLoc,
             gameTime: newTime
           };
@@ -3331,6 +3395,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           linkOkRef.current = false;
           setApiError(short || 'Groq did not answer');
           notePausedCall('The line is still open. Groq did not answer, and this life is paused.');
+          clearTurnLifeEvent();
         } finally {
           processingRef.current = false;
           setIsProcessing(false);

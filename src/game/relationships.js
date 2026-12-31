@@ -8,6 +8,12 @@ export function migrateRelationshipMemories(raw) {
   return Array.isArray(raw) ? raw.map(m => normalizeMemory(m)).filter(Boolean) : [];
 }
 
+/** Keep relationship memories on the live game snapshot so later turns cannot drop them. */
+export function withRelationshipMemoriesOnLive(liveSnapshot, list) {
+  const relationshipMemories = migrateRelationshipMemories(list);
+  return { ...(liveSnapshot || {}), relationshipMemories };
+}
+
 function normalizeMemory(m) {
   if (!m?.npcName) return null;
   return {

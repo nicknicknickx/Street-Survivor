@@ -29,7 +29,7 @@ export const EVENT_POOL = [
   { id: 'health_nudge', types: ['health'], weight: 1, hook: 'Your body is sending a signal (pain, craving, exhaustion) that demands a choice.', effects: { stat: { hunger: 3 } }, prompts: ['Rest and deal with it', 'Push through and hope it passes'] },
   { id: 'street_chance', types: ['street'], weight: 2, hook: 'The block offers an opportunity or risk — not just atmosphere, but a fork.', effects: { heat_chance: 3, heat: 1 }, prompts: ['Take the risky opportunity', 'Walk away and stay unnoticed'] },
   { id: 'family_message', types: ['family'], weight: 1, hook: 'Family or someone close reaches out with news that pulls you into their problem.', effects: { quest_seed: 'personal', memory: { kind: 'debt', note: 'Family needs you.' } }, prompts: ['Answer and get involved', 'Let it go to voicemail'] },
-  { id: 'rumor', types: ['social'], weight: 2, hook: 'A rumor or tip circulates that could advance a goal if you act on it.', effects: {} , prompts: ['Follow up on the rumor', 'Ignore the gossip'] },
+  { id: 'rumor', types: ['social'], weight: 2, hook: 'A rumor or tip circulates that could advance a goal if you act on it.', effects: {}, prompts: ['Follow up on the rumor', 'Ignore the gossip'] },
   { id: 'windfall', types: ['money'], weight: 1, hook: 'A small windfall or refund is possible if you notice and claim it.', effects: { money_chance: 15, money_amount: 18 }, prompts: ['Claim the money you are owed', 'Leave it — not worth the hassle'] },
   { id: 'police_presence', types: ['heat'], weight: 1, hook: 'Police or security presence is heavier — your past choices matter right now.', effects: { heat: 2 }, prompts: ['Keep your head down', 'Ask what is going on'] },
   { id: 'old_debt', types: ['relationship'], weight: 1, hook: 'Someone you owe (or who owes you) surfaces with expectations.', effects: { memory: { kind: 'debt', note: 'Outstanding debt on the table.' } }, prompts: ['Settle the debt now', 'Stall and buy time'] }
@@ -75,8 +75,47 @@ export function pickLifeEventHook(ctx = {}) {
   return { id: pick.id, hook: pick.hook, effects: pick.effects || {}, prompts: pick.prompts || [] };
 }
 
+export function hookRequiresPlayerChoice(hook) {
+  return (hook?.prompts || []).length >= 2;
+}
+
+/** Presentation only — no stats until the player picks a prompt. */
+export function presentLifeEventHook(hook) {
+  if (!hook) return { prompts: [], livingText: '', memory: null };
+  return {
+    prompts: hook.prompts || [],
+    livingText: hook.hook || '',
+    memory: null
+  };
+}
+
+export function playerChoseLifeEventPrompt(command, stagedHook) {
+  if (!stagedHook?.prompts?.length) return false;
+  const cmd = String(command || '').trim().toLowerCase();
+  if (!cmd) return false;
+  return stagedHook.prompts.some(p => {
+    const prompt = String(p).trim().toLowerCase();
+    if (!prompt) return false;
+    return cmd.includes(prompt) || prompt.includes(cmd.slice(0, Math.min(40, cmd.length)));
+  });
+}
+
+export function resolveLifeEventMemoryNpc(hook, ctx = {}) {
+  const mem = hook?.effects?.memory;
+  if (!mem) return null;
+  if (mem.npcName) return String(mem.npcName).trim();
+  const fromCtx = ctx.npcName || ctx.conversationParticipant || ctx.questGiver;
+  if (fromCtx) return String(fromCtx).trim();
+  const updates = ctx.npcUpdates || [];
+  const related = updates.find(n => n?.name && (mem.note || '').toLowerCase().includes(String(n.name).split(' ')[0].toLowerCase()));
+  if (related?.name) return related.name;
+  return null;
+}
+
 export function applyStructuredEventEffects(state = {}, hook, opts = {}) {
-  if (!hook?.effects) return { state, consequences: [], statsDelta: {}, prompts: [], memory: null, livingText: '' };
+  if (!hook?.effects) {
+    return { state, consequences: [], statsDelta: {}, prompts: [], memory: null, livingText: '' };
+  }
   const effects = hook.effects;
   const next = { ...state };
   const consequences = [...(state.consequences || [])];
@@ -123,9 +162,12 @@ export function applyStructuredEventEffects(state = {}, hook, opts = {}) {
   };
 }
 
-/** Apply hook when a turn lands — deterministic with gameTimeIso. */
 export function applyLifeEventHook(hook, state, gameTimeIso, nowMs) {
-  return applyStructuredEventEffects(state, hook, { gameTimeIso, nowMs, rng: mulberry32(hashSeed([hook.id, gameTimeIso, 'land'])) });
+  return applyStructuredEventEffects(state, hook, {
+    gameTimeIso,
+    nowMs,
+    rng: mulberry32(hashSeed([hook.id, gameTimeIso, 'land']))
+  });
 }
 
 export function filterActionPrompts(prompts, { inConversation = false } = {}) {

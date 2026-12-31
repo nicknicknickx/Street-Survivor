@@ -194,11 +194,20 @@ export function isConversationReplyTurn(command) {
   return /^\[CONVERSATION\]/.test(c) || /^\[CONVERSATION START\]/.test(c);
 }
 
-export function conversationStillActive(gmResponse) {
+/** GM explicitly ended the talk — omitting conversation is not an end signal. */
+export function gmExplicitlyEndedConversation(gmResponse) {
   const conv = gmResponse?.conversation;
   if (!conv) return false;
-  if (conv.end === true || conv.active === false) return false;
-  return true;
+  return conv.end === true || conv.active === false;
+}
+
+export function conversationStillActive(gmResponse) {
+  return !gmExplicitlyEndedConversation(gmResponse);
+}
+
+export function shouldRunConversationRepair(gmResponse, command, liveTalkActive) {
+  if (!liveTalkActive || !isConversationReplyTurn(command)) return false;
+  return !gmExplicitlyEndedConversation(gmResponse);
 }
 
 export function shouldAttemptConversationRepair(command, mergedLines, playerLabels, participants) {
@@ -238,17 +247,42 @@ export function gmConversationHasNpcReply(gmResponse, playerLabels, participants
   return incomingAddsNewNpcReply(incoming, prevLines, playerLabels, participants);
 }
 
+function attributionWindow(text, quoteIndex) {
+  return text.slice(Math.max(0, quoteIndex - 90), quoteIndex + 40);
+}
+
 function narrativeAttributesQuoteToNpc(text, quoteIndex, npcFirst, playerLabels, participants) {
-  const near = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
-  if (new RegExp(`\\b${escapeRe(npcFirst)}\\b`, 'i').test(near)) return true;
-  if (!/\b(said|asks|replied|whispers|mutters|yells)\b/i.test(near)) return false;
-  for (const p of participants || []) {
-    const pf = String(p).split(/\s+/)[0];
-    if (pf && new RegExp(`\\b${escapeRe(pf)}\\b`, 'i').test(near)) return pf.toLowerCase() === npcFirst.toLowerCase();
+  const near = attributionWindow(text, quoteIndex);
+  for (const label of [...(playerLabels || [])]) {
+    if (!label || label.length < 2) continue;
+    if (new RegExp(`\\b${escapeRe(label)}\\b[^.]{0,24}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near)) {
+      return false;
+    }
   }
-  const playerHits = [...(playerLabels || [])].filter(l => l && l.length > 1 && new RegExp(`\\b${escapeRe(l)}\\b`, 'i').test(near));
-  if (playerHits.length) return false;
-  return /\b(said|asks|replied|whispers|mutters)\b/i.test(near);
+  const npcPattern = new RegExp(
+    `\\b${escapeRe(npcFirst)}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters|yells)\\b`,
+    'i'
+  );
+  if (npcPattern.test(near)) return true;
+  for (const p of participants || []) {
+    const full = String(p).trim();
+    const pf = full.split(/\s+/)[0];
+    if (pf && pf.toLowerCase() !== npcFirst.toLowerCase()) continue;
+    if (new RegExp(`\\b${escapeRe(full)}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function playerOwnsAttributedQuote(text, quoteIndex, quoteText, playerLabels) {
+  if (/^\s*(I|I'm|I am|my)\b/i.test(String(quoteText || ''))) return true;
+  const near = attributionWindow(text, quoteIndex);
+  const labels = playerLabels instanceof Set ? [...playerLabels] : (playerLabels || []);
+  return labels.some((label) => {
+    if (!label || String(label).length < 2) return false;
+    return new RegExp(`\\b${escapeRe(String(label))}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near);
+  });
 }
 
 export function synthesizeNpcReplyFromNarrative(narrative, participants, playerLabels) {
@@ -257,17 +291,33 @@ export function synthesizeNpcReplyFromNarrative(narrative, participants, playerL
   const who = participants?.[0];
   if (!who) return null;
   const first = who.split(/\s+/)[0];
-  const quote = text.match(/["""]([^"""]{12,220})["""]/);
-  if (quote?.[1]) {
-    const idx = text.indexOf(quote[0]);
+  const quotes = [...text.matchAll(/["""]([^"""]{4,220})["""]/g)];
+  for (let i = quotes.length - 1; i >= 0; i--) {
+    const quoteText = quotes[i][1];
+    const idx = quotes[i].index;
+    if (playerOwnsAttributedQuote(text, idx, quoteText, playerLabels)) continue;
     if (narrativeAttributesQuoteToNpc(text, idx, first, playerLabels, participants)) {
-      return { speaker: who, text: quote[1].trim() };
+      return { speaker: who, text: quoteText.trim() };
     }
-    return null;
+    const tail = text.slice(idx, idx + quotes[i][0].length + 32);
+    if (participants.length === 1 && /\b(he|she)\s+said\b/i.test(tail)) {
+      return { speaker: who, text: quoteText.trim() };
+    }
   }
-  const said = text.match(new RegExp(`${escapeRe(first)}[^.]{0,40}\\b(said|whispers|mutters|asks)[,]?\\s+["""']?([^."""]{12,200})`, 'i'));
+  const muttered = text.match(
+    new RegExp(`${escapeRe(first)}[^.]{0,48}\\b(said|whispers|whispered|mutters|muttered|asks)[^"""]*["""']([^"""]{2,200})["""]`, 'i')
+  );
+  if (muttered?.[2]) return { speaker: who, text: muttered[2].trim() };
+  const said = text.match(
+    new RegExp(`${escapeRe(first)}[^.]{0,40}\\b(said|whispers|mutters|asks)[,]?\\s+["""']?([^."""]{12,200})`, 'i')
+  );
   if (said?.[2]) return { speaker: who, text: said[2].trim() };
   return null;
+}
+
+export function conversationSuggestionsFromGm(gmResponse) {
+  const c = gmResponse?.conversation;
+  return (c?.suggestions || gmResponse?.suggestions || []).map(s => String(s).trim()).filter(Boolean);
 }
 
 /** Keep economy / quest / NPC updates from the first GM answer when repair only fixes dialogue. */

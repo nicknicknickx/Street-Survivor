@@ -5,7 +5,11 @@ import {
   mergeQuestUpdates,
   applyQuestDeadlines,
   applyQuestSettlements,
-  normalizeQuest
+  normalizeQuest,
+  findQuestIndex,
+  effectiveRewardsStructured,
+  parseExplicitDollarAmount,
+  failureCostsMentionReputation
 } from './quests.js';
 
 test('migrateQuestsFromSave upgrades thin quest shape', () => {
@@ -125,4 +129,55 @@ test('applyQuestDeadlines fails overdue quests', () => {
   const out = applyQuestDeadlines(quests, '2026-06-01T12:00:00.000Z');
   assert.equal(out[0].status, 'failed');
   assert.ok(out[0].failedReason);
+});
+
+test('findQuestIndex falls back to title when id mismatches', () => {
+  const list = [{ id: 'q_real', title: 'Cover the shift', status: 'active' }];
+  assert.equal(findQuestIndex(list, { id: 'wrong_id', title: 'Cover the shift' }), 0);
+});
+
+test('titled quest update keeps tracked when patch omits tracked', () => {
+  const existing = [{
+    id: 'q1',
+    title: 'Find the crate',
+    status: 'active',
+    giver: 'Dex',
+    tracked: true
+  }];
+  const merged = mergeQuestUpdates(existing, [{
+    id: 'q1',
+    title: 'Find the crate',
+    status: 'active',
+    progressNote: 'Warehouse checked'
+  }], '2026-01-03T00:00:00.000Z');
+  assert.equal(merged[0].tracked, true);
+});
+
+test('effectiveRewardsStructured pays from rewards text when structured empty', () => {
+  const q = {
+    rewards: '$75 bonus',
+    rewardsStructured: {}
+  };
+  const rs = effectiveRewardsStructured(q);
+  assert.equal(parseExplicitDollarAmount(rs.money ?? q.rewards), 75);
+  const prev = [{ id: 'q', title: 'Bonus', status: 'active', rewards: '$75 bonus', rewardsStructured: {} }];
+  const next = [{ ...prev[0], status: 'completed' }];
+  const paid = applyQuestSettlements(prev, next, { stats: { money: 10 }, inventory: [], npcs: [] });
+  assert.equal(paid.stats.money, 85);
+});
+
+test('failure costs use explicit dollars only and word-boundary reputation', () => {
+  assert.equal(parseExplicitDollarAmount('file a police report'), 0);
+  assert.equal(failureCostsMentionReputation('visit the repair shop'), false);
+  assert.equal(failureCostsMentionReputation('lose reputation'), true);
+  const prev = [normalizeQuest({
+    id: 'q_rep',
+    title: 'Paperwork',
+    status: 'active',
+    costs: 'five report pages due'
+  })];
+  const next = [{ ...prev[0], status: 'failed' }];
+  const out = applyQuestSettlements(prev, next, { stats: { money: 50, rep: 40 }, inventory: [], npcs: [] });
+  assert.equal(out.stats.money, 50);
+  assert.equal(out.stats.rep, 40);
 });

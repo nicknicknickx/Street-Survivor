@@ -54,12 +54,48 @@ export function migrateQuestsFromSave(quests) {
   });
 }
 
-function parseMoneyValue(val) {
+export function parseMoneyValue(val) {
   if (val == null) return 0;
   if (typeof val === 'number' && Number.isFinite(val)) return val;
   const s = String(val).replace(/,/g, '');
   const m = s.match(/-?\$?([\d]+(?:\.\d{1,2})?)/);
   return m ? Number(m[1]) : 0;
+}
+
+export function parseExplicitDollarAmount(text) {
+  const m = String(text || '').match(/\$[\d,]+(?:\.\d{2})?/);
+  if (!m) return 0;
+  return parseMoneyValue(m[0]);
+}
+
+export function failureCostsMentionReputation(costs) {
+  const s = String(costs || '');
+  return /\breputation\b/i.test(s) || /\brep\b/i.test(s);
+}
+
+/** Merge structured rewards with text; empty/stale structured must not block payouts from rewards text. */
+export function effectiveRewardsStructured(quest) {
+  const parsed = parseRewardsString(quest?.rewards || '');
+  const rs = quest?.rewardsStructured;
+  if (!rs || typeof rs !== 'object' || Object.keys(rs).length === 0) return parsed;
+  return { ...rs, ...parsed };
+}
+
+export function findQuestIndex(list, raw) {
+  if (!raw || (!raw.id && !raw.title)) return -1;
+  if (raw.id) {
+    const byId = (list || []).findIndex(x => x.id === raw.id);
+    if (byId >= 0) return byId;
+    if (raw.title) {
+      return (list || []).findIndex(
+        x => x.title && x.title.toLowerCase() === String(raw.title).toLowerCase()
+      );
+    }
+    return -1;
+  }
+  return (list || []).findIndex(
+    x => x.title && raw.title && x.title.toLowerCase() === String(raw.title).toLowerCase()
+  );
 }
 
 export function normalizeQuest(q, nowIso = new Date().toISOString(), { fromSave = false } = {}) {
@@ -160,7 +196,12 @@ function mergeQuestRecord(prev, patch, raw, nowIso) {
       normalizeObjectives(patch.objectives, prev.objectives || [])
     );
   }
-  if (patch.rewardsStructured) {
+  if (patch.rewards !== undefined) {
+    merged.rewardsStructured = {
+      ...(parseRewardsString(patch.rewards)),
+      ...(patch.rewardsStructured || {})
+    };
+  } else if (patch.rewardsStructured) {
     merged.rewardsStructured = { ...(prev.rewardsStructured || {}), ...patch.rewardsStructured };
   }
   if (raw.tracked !== undefined) merged.tracked = !!raw.tracked;
@@ -176,9 +217,7 @@ export function mergeQuestUpdates(existingQuests, updates, nowIso = new Date().t
 
   (updates || []).forEach(raw => {
     if (!raw?.title && !raw?.id) return;
-    const idx = raw.id
-      ? list.findIndex(x => x.id === raw.id)
-      : list.findIndex(x => x.title && raw.title && x.title.toLowerCase() === raw.title.toLowerCase());
+    const idx = findQuestIndex(list, raw);
 
     if (isPartialQuestPatch(raw)) {
       if (idx < 0) return;
@@ -211,7 +250,9 @@ export function mergeQuestUpdates(existingQuests, updates, nowIso = new Date().t
       stakes: patch.stakes || '',
       costs: patch.costs || '',
       relatedNpc: patch.relatedNpc || patch.giver || null,
-      tracked: patch.tracked ?? false
+      tracked: patch.tracked !== undefined
+        ? !!patch.tracked
+        : (idx >= 0 ? !!list[idx].tracked : false)
     };
 
     if (idx >= 0) {
@@ -260,8 +301,8 @@ export function applyQuestSettlements(prevQuests, nextQuests, state = {}) {
     const wasActive = !prev || prev.status === 'active';
 
     if (wasActive && q.status === 'completed' && !q.rewardsApplied) {
-      const rs = q.rewardsStructured || parseRewardsString(q.rewards);
-      const money = parseMoneyValue(rs.money);
+      const rs = effectiveRewardsStructured(q);
+      const money = parseExplicitDollarAmount(rs.money) || parseExplicitDollarAmount(q.rewards);
       if (money) {
         stats.money = Math.max(0, Number(stats.money || 0) + money);
         log.push(`Quest reward: +$${money.toFixed(2)} (${q.title})`);
@@ -288,16 +329,12 @@ export function applyQuestSettlements(prevQuests, nextQuests, state = {}) {
     }
 
     if (wasActive && q.status === 'failed' && !q.costsApplied) {
-      const costMoney = parseMoneyValue(q.costs);
+      const costMoney = parseExplicitDollarAmount(q.costs);
       if (costMoney) {
         stats.money = Math.max(0, Number(stats.money || 0) - Math.abs(costMoney));
         log.push(`Quest failed: -$${Math.abs(costMoney).toFixed(2)} (${q.title})`);
-      } else if (/\$\d+/.test(String(q.costs || ''))) {
-        const c = parseMoneyValue(String(q.costs).match(/\$[\d,]+(?:\.\d{2})?/)[0]);
-        stats.money = Math.max(0, Number(stats.money || 0) - c);
-        log.push(`Quest failed: -$${c.toFixed(2)} (${q.title})`);
       }
-      if (/rep/i.test(String(q.costs || ''))) {
+      if (failureCostsMentionReputation(q.costs)) {
         stats.rep = Math.max(0, (stats.rep || 0) - 5);
         log.push(`Quest failed: reputation hit (${q.title})`);
       }

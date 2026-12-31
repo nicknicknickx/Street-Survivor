@@ -14,7 +14,11 @@ import {
   mergeGmRepairResponse,
   isConversationEndCommand,
   isConversationReplyTurn,
-  buildConversationContextPayload
+  buildConversationContextPayload,
+  conversationStillActive,
+  gmExplicitlyEndedConversation,
+  shouldRunConversationRepair,
+  conversationSuggestionsFromGm
 } from './conversation.js';
 
 const grantLabels = getPlayerNameLabels({ firstName: 'Grant' });
@@ -164,4 +168,38 @@ test('synthesizeNpcReplyFromNarrative requires attributed speech', () => {
     synthesizeNpcReplyFromNarrative('The wind was cold and the trees creaked.', participants, grantLabels),
     null
   );
+});
+
+test('omitted conversation is not treated as ended', () => {
+  assert.equal(gmExplicitlyEndedConversation({ narrative: 'x' }), false);
+  assert.equal(conversationStillActive({ narrative: 'x' }), true);
+  assert.equal(
+    shouldRunConversationRepair({ narrative: 'x' }, '[CONVERSATION] Player says: "hi"', true),
+    true
+  );
+  assert.equal(
+    shouldRunConversationRepair({ conversation: { end: true } }, '[CONVERSATION] Player says: "hi"', true),
+    false
+  );
+});
+
+test('conversationSuggestionsFromGm prefers repaired conversation object', () => {
+  const gm = {
+    conversation: { suggestions: ['old chip'] },
+    suggestions: ['should not win']
+  };
+  const repaired = {
+    conversation: { suggestions: ['Fresh reply A', 'Fresh reply B'] }
+  };
+  const merged = mergeGmRepairResponse(gm, repaired);
+  const chips = conversationSuggestionsFromGm(merged);
+  assert.deepEqual(chips, ['Fresh reply A', 'Fresh reply B']);
+});
+
+test('said fallback runs when quote is not clearly NPC speech', () => {
+  const narr = 'Grant stared. "I already told you the truth," he said. Elias Thorn muttered, "Fine — your call."';
+  const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /Fine/i);
 });
