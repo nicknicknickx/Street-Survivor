@@ -112,6 +112,13 @@ export function looksLikeObjectPhrase(name) {
   return false;
 }
 
+export function isFakePersonName(name) {
+  if (!name || typeof name !== 'string') return false;
+  const n = name.trim();
+  if (!n) return false;
+  return isKnownNonPersonName(n) || looksLikeObjectPhrase(n);
+}
+
 export function isRealPersonName(name) {
   if (!name || typeof name !== 'string') return false;
   const n = name.trim();
@@ -154,9 +161,9 @@ export function extractNamesFromText(text, excludeNames = []) {
 }
 
 export function filterPersonNpcs(npcs) {
-  return (npcs || []).filter(n => n?.name && isRealPersonName(n.name)).map(n => ({
+  return (npcs || []).filter(n => n?.name && !isFakePersonName(n.name)).map(n => ({
     ...n,
-    network: Array.isArray(n.network) ? n.network.filter(nm => isRealPersonName(String(nm || ''))) : n.network
+    network: Array.isArray(n.network) ? n.network.filter(nm => !isFakePersonName(String(nm || ''))) : n.network
   }));
 }
 
@@ -170,9 +177,7 @@ export function isPersonContactName(name) {
   const n = String(name || '').trim();
   if (!n) return false;
   if (/^[\d\s\-()+.*#]+$/.test(n) && n.replace(/\D/g, '').length >= 2) return true;
-  if (isKnownNonPersonName(n) || looksLikeObjectPhrase(n)) return false;
-  if (n.includes(' ') && !isRealPersonName(n)) return false;
-  return true;
+  return !isFakePersonName(n);
 }
 
 function keepPhoneLabel(name) {
@@ -227,7 +232,7 @@ export function sanitizeEntitiesMap(entities, activeEntityId = null) {
   const next = {};
   Object.entries(source).forEach(([id, ent]) => {
     const name = entityPersonName(ent);
-    if (isNpcShell(id, ent) && name && !isRealPersonName(name)) return;
+    if (isNpcShell(id, ent) && name && isFakePersonName(name)) return;
     next[id] = sanitizeEntityPeople(ent);
   });
   if (!Object.keys(next).length) {
@@ -239,7 +244,7 @@ export function sanitizeEntitiesMap(entities, activeEntityId = null) {
   if (!nextActive) {
     nextActive = Object.keys(next).find(id => {
       const name = entityPersonName(next[id]);
-      return name && isRealPersonName(name);
+      return name && !isFakePersonName(name);
     }) || Object.keys(next)[0] || null;
   }
   return { entities: next, activeEntityId: nextActive };

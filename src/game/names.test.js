@@ -4,6 +4,7 @@ import { createNamer } from '../life/names.js';
 import { createRng } from '../life/rng.js';
 import {
   isRealPersonName,
+  isFakePersonName,
   extractNamesFromText,
   filterPersonNpcs,
   sanitizePhonePeople,
@@ -51,6 +52,24 @@ test('narrative mention of Bent Cigarette does not yield a person', () => {
   );
   assert.equal(names.includes('Bent Cigarette'), false);
   assert.equal(names.includes('Cassian Park'), true);
+});
+
+test('cleanup keeps real people with punctuation and drops only fake people', () => {
+  assert.equal(isFakePersonName('Bent Cigarette'), true);
+  assert.equal(isFakePersonName("Ana-Maria Cole"), false);
+  assert.equal(isFakePersonName("Sean O'Neil"), false);
+  const kept = filterPersonNpcs([
+    { name: "Sean O'Neil", network: ['Bent Cigarette', "Ana-Maria Cole"] },
+    { name: 'Bent Cigarette' }
+  ]);
+  assert.deepEqual(kept.map(n => n.name), ["Sean O'Neil"]);
+  assert.deepEqual(kept[0].network, ["Ana-Maria Cole"]);
+  const phone = sanitizePhonePeople({
+    contacts: ["Sean O'Neil", 'Bent Cigarette'],
+    messages: { "Sean O'Neil": [{ text: 'hey' }], 'Bent Cigarette': [{ text: 'no' }] }
+  });
+  assert.deepEqual(phone.contacts, ["Sean O'Neil"]);
+  assert.deepEqual(Object.keys(phone.messages), ["Sean O'Neil"]);
 });
 
 test('save cleanup drops fake people and keeps real ones', () => {

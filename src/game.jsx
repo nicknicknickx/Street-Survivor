@@ -27,6 +27,7 @@ import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
 import {
   isRealPersonName,
   isKnownNonPersonName,
+  isFakePersonName,
   isPersonContactName,
   extractNamesFromText,
   filterPersonNpcs,
@@ -1030,7 +1031,7 @@ import {
     function peopleAt(npcs, location) {
       return (npcs || []).filter(n => {
         if (!n?.name || n.deceased) return false;
-        if (!isRealPersonName(n.name)) return false;
+        if (isFakePersonName(n.name)) return false;
         if (!samePlace(n.current_location, location)) return false;
         const asleep = /sleep/i.test(n.current_activity || '');
         if (asleep && !samePlace(location, n.home)) return false;
@@ -2699,7 +2700,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           });
           const yearNow = newTime instanceof Date ? newTime.getFullYear() : 2026;
           const mergedNpcs = Array.from(npcMap.values())
-            .filter(n => n && isRealPersonName(n.name))
+            .filter(n => n && !isFakePersonName(n.name))
             .map(n => {
               const scheduled = applyNpcSchedule(n, newTime, yearNow, 0, gmResponse.location || location || '');
               return {
@@ -3149,7 +3150,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             location: newLoc,
             gameTime: newTime
           };
-          saveGame({ ...payloadSave, activeEntityId: eid, entities: savedEntities });
+          saveGame({ ...payloadSave, activeEntityId: cleanedEntities.activeEntityId || eid, entities: savedEntities });
 
           processingRef.current = false;
           setIsProcessing(false);
@@ -4536,7 +4537,7 @@ LINKS:
               if (n?.name) castMap.set(String(n.name).toLowerCase(), n);
             });
             const who = `${ent?.charData?.firstName || ''} ${ent?.charData?.lastName || ''}`.trim();
-            if (who && isRealPersonName(who)) {
+            if (who && !isFakePersonName(who)) {
               castMap.set(who.toLowerCase(), {
                 ...(castMap.get(who.toLowerCase()) || {}),
                 name: who,
