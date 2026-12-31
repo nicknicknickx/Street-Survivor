@@ -403,6 +403,53 @@ test('third-party while clause does not steal quote for participant NPC', () => 
     ),
     null
   );
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias waited, Mira said, "Stay back."',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+});
+
+test('player addressed in lead-in does not block NPC said synthesis', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Elias looked at Grant and said, "Not tonight."',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /Not tonight/i);
+});
+
+test('as lead-in still attributes NPC quote', () => {
+  const frowned = synthesizeNpcReplyFromNarrative(
+    'Elias frowned as he said, "Not tonight."',
+    participants,
+    grantLabels
+  );
+  assert.ok(frowned);
+  assert.equal(frowned.speaker, 'Elias Thorn');
+  const nodded = synthesizeNpcReplyFromNarrative(
+    'Elias nodded as well and said, "Not tonight."',
+    participants,
+    grantLabels
+  );
+  assert.ok(nodded);
+  assert.equal(nodded.speaker, 'Elias Thorn');
+});
+
+test('foreign while speaker plus pronoun tag does not credit scene NPC', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias watched the door while Mira said, "Stay back," she said.',
+      participants,
+      grantLabels
+    ),
+    null
+  );
 });
 
 test('unquoted said narration is not synthesized as dialogue', () => {
