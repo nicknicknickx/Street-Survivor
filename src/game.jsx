@@ -9,6 +9,21 @@ import { startFromAuthored } from './life/authored.js';
 import { enrichNpc, enrichChar, enrichCast, worldFromState, rememberWorld, civicFor, gmCivicContext, gmPersonContext } from './world/attach.js';
 import PersonRecord from './world/PersonRecord.jsx';
 import CivicPanel from './world/CivicPanel.jsx';
+import {
+  compactGmHistoryText,
+  buildConversationContextPayload,
+  mergeConversationLines,
+  filterPlayerSuggestions,
+  conversationNeedsNpcReply,
+  getPlayerNameLabels,
+  conversationRepairPrompt,
+  gmConversationHasNpcReply,
+  synthesizeNpcReplyFromNarrative,
+  defaultPlayerSuggestions,
+  isConversationCommand
+} from './game/conversation.js';
+import { mergeQuestUpdates, migrateQuestsFromSave, questSummaryForGm, applyQuestDeadlines } from './game/quests.js';
+import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
 
 
     
@@ -75,19 +90,6 @@ import CivicPanel from './world/CivicPanel.jsx';
       return 'Groq did not answer. Check the network and try again.';
     };
     // Keep chat history small so later turns stay fast.
-    function compactGmHistoryText(gm) {
-      try {
-        return JSON.stringify({
-          narrative: String(gm?.narrative || '').slice(0, 700),
-          location: gm?.location,
-          time_elapsed_minutes: gm?.time_elapsed_minutes,
-          stats_update: gm?.stats_update,
-          context_prompts: Array.isArray(gm?.context_prompts) ? gm.context_prompts.slice(0, 4) : undefined
-        });
-      } catch (_) {
-        return String(gm?.narrative || '').slice(0, 700);
-      }
-    }
     function sanitizeConversationParticipants(participants, playerName = '') {
       const list = Array.isArray(participants) ? participants : [participants];
       const playerNorm = String(playerName || '').trim().toLowerCase();
@@ -550,6 +552,9 @@ import CivicPanel from './world/CivicPanel.jsx';
       side: { label: 'Side', color: 'text-blue-400', border: 'border-blue-800' },
       faction: { label: 'Faction', color: 'text-purple-400', border: 'border-purple-800' },
       personal: { label: 'Personal', color: 'text-green-400', border: 'border-green-800' },
+      family: { label: 'Family', color: 'text-rose-400', border: 'border-rose-800' },
+      work: { label: 'Work', color: 'text-sky-400', border: 'border-sky-800' },
+      health: { label: 'Health', color: 'text-lime-400', border: 'border-lime-800' },
       contract: { label: 'Contract', color: 'text-orange-400', border: 'border-orange-800' },
       investigation: { label: 'Investigation', color: 'text-cyan-400', border: 'border-cyan-800' },
       other: { label: 'Other', color: 'text-gray-400', border: 'border-gray-700' }
@@ -1760,8 +1765,17 @@ DATING / SOCIAL:
 TIMELINE:
 - The world year is authoritative. All tech, speech, law, money, devices, and daily life must match that year.
 - On a TIME SKIP, rewrite every known person's life across the gap using what you already know. Forward: age them, advance careers, relationships, deaths, births in their networks. Backward: reverse only what the jump undoes; keep established facts that would still be true.
-- Keep narrative tight: 2-5 short paragraphs.
-- Prefer action and sensory detail.
+- Keep narrative tight: 2-4 short paragraphs.
+- Lead with what CHANGED: decisions, outcomes, NPC actions, risks, and what the player can do next — not long smell/look-at lists.
+- Random events should fit year, place, time, and the player's life (money, job, family, health, heat).
+CONVERSATION (in-person talk):
+- Every [CONVERSATION] turn: the other person MUST reply in conversation.lines in their own voice, answering the player's LAST line and remembering the full talk so far.
+- Never repeat an earlier line verbatim unless the character is realistically stalling; never restart the scene from scratch.
+- conversation.suggestions = what the PLAYER could say or do next (first person or direct questions). Never third-person narration of what NPCs do ("Elias removes the bandage").
+- Talk can shift rapport (npc_updates), start or advance quests (quest_updates), reveal secrets, and trigger consequences.
+QUESTS (life sim, not only crime):
+- quest_updates can come from family, work, health, money, relationships, and local events — multi-step objectives, optional branches, deadlines when fitting, failure states, meaningful rewards AND costs (money, rep, rapport, items, obligations).
+- Use stable ids; merge progress on existing quests; mark completed or failed with clear stakes.
 PHONE:
 - Texts and calls are real events in the world, not flavor.
 - The player's own outgoing text is already on the device. Do not repeat it.
@@ -1794,7 +1808,7 @@ JSON ONLY - exact schema:
   "phone_updates": {"new_texts":[{"contact":"string","sender":"me|them","text":"string"}],"new_calls":[{"caller":"string","summary":"string"}],"new_voicemails":[{"caller":"string","audio_desc":"string"}],"new_echo_posts":[{"user":"string","text":"string"}],"new_apps":["App"],"new_social_posts":[{"author":"string","handle":"string","content":"string"}]},
   "faction_update": {"lcpd":num,"gangs":num,"corporate":num},
   "consequences_add": [{"delay_minutes":num,"description":"string","type":"heat|injury|money|npc|faction|other"}],
-  "quest_updates": [{"id":"stable_id","title":"string","category":"main|side|faction|personal|contract|investigation|other","status":"active|completed|failed","giver":"string","origin":"string","summary":"string","objectives":[{"text":"string","done":false}],"rewards":"string","tracked":false}],
+  "quest_updates": [{"id":"stable_id","title":"string","category":"main|side|faction|personal|contract|investigation|family|work|health|other","status":"active|completed|failed","giver":"string","origin":"string","summary":"string","stakes":"what is at risk","costs":"optional failure price","deadlineAt":"ISO8601 or null","objectives":[{"text":"string","done":false,"optional":false}],"rewards":"string","rewardsStructured":{"money":"$","rapport":true,"reputation":true},"tracked":false,"progressNote":"string","failedReason":"string"}],
   "conversation": {"active":true,"participants":["Name"],"lines":[{"speaker":"Name","text":"dialogue"}],"suggestions":["Full intimate or dialogue reply 1","Full reply 2"],"end":false},
   "diary_add": "string or null",
   "contextual_prompts": ["Complete action sentences"]
@@ -1848,6 +1862,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const [worldItems, setWorldItems] = useState([]);
       const [conversation, setConversation] = useState(null);
       const conversationRef = useRef(null);
+      const lastLifeEventHookRef = useRef('');
       const processCommandRef = useRef(null);
       const liveRef = useRef({});
       const cityCastRef = useRef([]);
@@ -1964,7 +1979,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           ? t.ambientFeed
           : [{ id: 1, text: 'The world is moving around you.', time: 'boot' }]);
         setCaseFiles(Array.isArray(t.caseFiles) ? t.caseFiles : []);
-        setQuests(Array.isArray(t.quests) ? t.quests : []);
+        setQuests(migrateQuestsFromSave(Array.isArray(t.quests) ? t.quests : []));
         setTrackedQuestId(t.trackedQuestId || null);
         setWorldItems(Array.isArray(t.worldItems) ? t.worldItems : []);
         setConversation(t.conversation || null);
@@ -2165,8 +2180,25 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             `radio=${JSON.stringify(radioFrequencies.filter(f => f.active).map(f => f.name).slice(0, 4))}`,
             `inv=${JSON.stringify((currentState.inventory || []).slice(0, 10).map(i => ({ name: i.name, type: i.type })))}`,
             `ground=${JSON.stringify((liveRef.current.worldItems || worldItems || []).filter(w => !w.location || String(w.location).toLowerCase().includes(String(location || '').toLowerCase()) || String(location || '').toLowerCase().includes(String(w.location || '').toLowerCase())).map(w => w.name).slice(0, 6))}`,
-            `quests=${JSON.stringify((quests || []).filter(q => q.status === 'active').slice(0, 3).map(q => ({ id: q.id, title: q.title })))}`,
-            `conversation=${liveTalk ? JSON.stringify({ participants: liveTalk.participants, last: (liveTalk.lines || []).slice(-2) }) : 'none'}`,
+            `quests=${JSON.stringify(questSummaryForGm(liveRef.current.quests || quests || [], 5))}`,
+            `conversation=${liveTalk ? JSON.stringify(buildConversationContextPayload(liveTalk, { maxLines: 16 })) : 'none'}`,
+            (() => {
+              const hr = clockSrc.getHours();
+              const hook = pickLifeEventHook({
+                year: clockSrc.getFullYear(),
+                hour: hr,
+                location: currentState.location || location,
+                stats: currentState.stats || {},
+                questCount: (liveRef.current.quests || quests || []).filter(q => q.status === 'active').length,
+                lastHookId: lastLifeEventHookRef.current,
+                gameTimeIso: clockSrc.toISOString()
+              });
+              if (hook) {
+                lastLifeEventHookRef.current = hook.id;
+                return `life_event_hook=${hook.hook} (weave a concrete choice or outcome if it fits; skip if it would derail an active conversation)`;
+              }
+              return '';
+            })(),
             `npcs=${JSON.stringify(orderByCloseness(currentState.npcs || [], currentState.charData?.lifeProfile).slice(0, 8).map(n => ({
               name: n.name, loc: n.current_location, act: n.current_activity,
               role: n.role, rapport: n.rapport, home: n.home, workplace: n.workplace,
@@ -2379,6 +2411,51 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               }
             }
           }
+          const liveTalkForRepair = conversationRef.current || conversation;
+          if (liveTalkForRepair?.active && isConversationCommand(command)) {
+            const playerLabels = getPlayerNameLabels(liveRef.current.charData || charData);
+            const participants = sanitizeConversationParticipants(
+              liveTalkForRepair.participants || [],
+              liveRef.current.charData?.firstName || charData?.firstName
+            );
+            const needsReply = conversationNeedsNpcReply(liveTalkForRepair.lines, playerLabels);
+            const hasNpc = gmConversationHasNpcReply(gmResponse, playerLabels, participants);
+            if (needsReply && !hasNpc) {
+              const again = await groqRequest(PLAY_MODELS[0], apiKey, {
+                messages: chatMessages.concat([{
+                  role: 'user',
+                  content: conversationRepairPrompt(liveRef.current.charData || charData, participants)
+                }]),
+                temperature: 0.55,
+                max_tokens: GM_MAX_TOKENS,
+                jsonMode: false
+              }, GM_TIMEOUT_MS);
+              let repaired = null;
+              if (again?.response?.ok && again.text && (again.data?.choices?.[0]?.finish_reason || '') !== 'length') {
+                try {
+                  const jsonMatch = again.text.match(/\{[\s\S]*\}/);
+                  repaired = JSON.parse((jsonMatch ? jsonMatch[0] : again.text).replace(/```json|```/g, '').trim());
+                } catch (_) { repaired = null; }
+              }
+              const repairedNpc = repaired && gmConversationHasNpcReply(repaired, playerLabels, participants);
+              if (repaired?.narrative && repairedNpc) gmResponse = repaired;
+              else if (repaired?.narrative) {
+                const synth = synthesizeNpcReplyFromNarrative(repaired.narrative, participants, playerLabels);
+                if (synth) {
+                  gmResponse = {
+                    ...gmResponse,
+                    ...repaired,
+                    conversation: {
+                      ...(repaired.conversation || gmResponse.conversation || {}),
+                      active: true,
+                      participants: participants.length ? participants : (gmResponse.conversation?.participants || []),
+                      lines: [...(gmResponse.conversation?.lines || []), synth]
+                    }
+                  };
+                } else gmResponse = { ...gmResponse, ...repaired };
+              }
+            }
+          }
           linkOkRef.current = true;
           if (entityAtStart && liveRef.current.entityId && liveRef.current.entityId !== entityAtStart) {
             return;
@@ -2494,36 +2571,12 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           }
 
           // Quests
-          let newQuests = [...(liveRef.current.quests || quests || [])];
-          (gmResponse.quest_updates || []).forEach(q => {
-            if (!q?.title && !q?.id) return;
-            const id = q.id || `q_${String(q.title).toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 32)}`;
-            const idx = newQuests.findIndex(x => x.id === id || (x.title && q.title && x.title.toLowerCase() === q.title.toLowerCase()));
-            const base = {
-              id,
-              title: q.title || 'Untitled Job',
-              category: q.category || 'side',
-              status: q.status || 'active',
-              giver: q.giver || 'Unknown',
-              origin: q.origin || q.summary || '',
-              summary: q.summary || q.origin || '',
-              objectives: Array.isArray(q.objectives) ? q.objectives : [],
-              rewards: q.rewards || '',
-              tracked: !!q.tracked,
-              updatedAt: newTime.toISOString()
-            };
-            if (idx >= 0) {
-              const prev = newQuests[idx];
-              newQuests[idx] = {
-                ...prev,
-                ...base,
-                objectives: base.objectives.length ? base.objectives : (prev.objectives || []),
-                tracked: q.tracked !== undefined ? !!q.tracked : prev.tracked
-              };
-            } else {
-              newQuests.unshift(base);
-            }
-          });
+          let newQuests = mergeQuestUpdates(
+            liveRef.current.quests || quests || [],
+            gmResponse.quest_updates || [],
+            newTime.toISOString()
+          );
+          newQuests = applyQuestDeadlines(newQuests, newTime.toISOString());
           // If GM marks tracked on a quest, sync trackedQuestId
           let newTracked = trackedQuestId;
           const forceTrack = newQuests.find(q => q.tracked && q.status === 'active');
@@ -2536,35 +2589,51 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             if (c.end || c.active === false) {
               newConversation = null;
             } else {
-              // Preserve all prior lines including the player's latest (use ref to avoid stale closure)
               const latest = conversationRef.current || conversation;
               const prevLines = (latest && latest.lines) ? [...latest.lines] : [];
               const incoming = Array.isArray(c.lines) ? c.lines : [];
-              // Avoid duplicating the player's line if the GM echoes it
-              const merged = [...prevLines];
-              incoming.forEach(line => {
-                const last = merged[merged.length - 1];
-                if (!last || last.speaker !== line.speaker || last.text !== line.text) {
-                  merged.push(line);
-                }
-              });
               const playerLabel = liveRef.current.charData?.firstName || charData?.firstName || 'You';
-              const fallbackParticipants = latest?.participants || conversation?.participants || [];
+              const playerLabels = getPlayerNameLabels(liveRef.current.charData || charData);
+              const fallbackParticipants = sanitizeConversationParticipants(
+                c.participants || latest?.participants || conversation?.participants || [],
+                playerLabel
+              );
+              let merged = mergeConversationLines(prevLines, incoming, {
+                playerLabels,
+                participants: fallbackParticipants
+              });
+              if (isConversationCommand(command) && conversationNeedsNpcReply(merged, playerLabels)) {
+                const synth = synthesizeNpcReplyFromNarrative(gmResponse.narrative, fallbackParticipants, playerLabels);
+                if (synth) merged = mergeConversationLines(merged, [synth], { playerLabels, participants: fallbackParticipants });
+              }
+              const focusNpc = (liveRef.current.npcs || npcs || []).find(
+                n => String(n?.name || '').toLowerCase() === String(fallbackParticipants[0] || '').toLowerCase()
+              ) || {};
+              let suggestions = filterPlayerSuggestions(c.suggestions, {
+                playerFirst: playerLabel,
+                participants: fallbackParticipants
+              });
+              if (!suggestions.length) {
+                suggestions = defaultPlayerSuggestions(fallbackParticipants, focusNpc);
+              }
               newConversation = {
                 active: true,
-                participants: sanitizeConversationParticipants(c.participants || fallbackParticipants, playerLabel),
-                lines: merged.slice(-40),
-                suggestions: (c.suggestions || []).map(s => String(s).trim()).filter(s => s.length > 2).slice(0, 8),
+                participants: fallbackParticipants,
+                lines: merged,
+                suggestions,
                 location: gmResponse.location || location
               };
-              if (!newConversation.suggestions.length) {
-                newConversation.suggestions = [
-                  'Tell me more about that.',
-                  'What do you need from me?',
-                  'I should go. Stay safe.'
-                ];
-              }
             }
+          } else if (isConversationCommand(command) && (conversationRef.current || conversation)?.active) {
+            const latest = conversationRef.current || conversation;
+            const playerLabels = getPlayerNameLabels(liveRef.current.charData || charData);
+            const participants = sanitizeConversationParticipants(latest.participants || [], liveRef.current.charData?.firstName);
+            let merged = [...(latest.lines || [])];
+            if (conversationNeedsNpcReply(merged, playerLabels)) {
+              const synth = synthesizeNpcReplyFromNarrative(gmResponse.narrative, participants, playerLabels);
+              if (synth) merged = mergeConversationLines(merged, [synth], { playerLabels, participants });
+            }
+            newConversation = { ...latest, lines: merged };
           }
 
           // Anti-dupe NPCs - preserve & enrich live tracking fields
@@ -2854,9 +2923,12 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               if (/^(call|find|ask|go|check|talk|look|wait|open|use|search|text|meet)\b/i.test(t) && t.split(/\s+/).length <= 4 && !/[.!?]$/.test(t) && t.length < 28) return true;
               return false;
             };
-            const fromGm = (gmResponse.contextual_prompts || [])
-              .map(p => String(p || '').trim().replace(/\s+/g, ' '))
-              .filter(p => p && !isTruncated(p));
+            const fromGm = filterActionPrompts(
+              (gmResponse.contextual_prompts || [])
+                .map(p => String(p || '').trim().replace(/\s+/g, ' '))
+                .filter(p => p && !isTruncated(p)),
+              { inConversation: !!(conversationRef.current?.active || conversation?.active) }
+            );
             const lifeDefaults = lifeSuggestions(newCharData, newLoc);
             const defaults = lifeDefaults || [
               `Look around carefully at ${newLoc || location || 'your surroundings'} and note people, exits, and cameras`,
@@ -6920,7 +6992,10 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
     function QuestLogView({ quests, trackedQuestId, onTrack, onClose }) {
       const [showCompleted, setShowCompleted] = useState(false);
       const [selected, setSelected] = useState(null);
-      const list = (quests || []).filter(q => showCompleted ? true : q.status === 'active');
+      const list = (quests || []).filter(q => {
+        if (showCompleted) return true;
+        return q.status === 'active';
+      });
       const byCat = {};
       list.forEach(q => {
         const c = q.category || 'other';
@@ -6940,6 +7015,21 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             <div className="bg-gray-900 border border-gray-800 rounded-lg p-3 text-sm text-gray-300 italic leading-relaxed mb-4">
               {q.summary || 'No journal entry yet.'}
             </div>
+            {q.stakes && (
+              <div className="text-[11px] text-amber-300/90 mb-2">At stake: {q.stakes}</div>
+            )}
+            {q.costs && (
+              <div className="text-[11px] text-red-300/80 mb-2">If you fail: {q.costs}</div>
+            )}
+            {q.deadlineAt && q.status === 'active' && (
+              <div className="text-[11px] text-orange-300/90 mb-3">Deadline: {new Date(q.deadlineAt).toLocaleString()}</div>
+            )}
+            {q.status === 'failed' && q.failedReason && (
+              <div className="text-[11px] text-red-400 mb-3">Failed: {q.failedReason}</div>
+            )}
+            {q.progressNote && (
+              <div className="text-[11px] text-gray-400 mb-3">Latest: {q.progressNote}</div>
+            )}
             <div className="text-[10px] text-gray-500 font-bold uppercase mb-2">Objectives</div>
             <div className="space-y-1.5 mb-4">
               {(q.objectives || []).length === 0 && <div className="text-gray-600 text-xs">No objectives listed</div>}
@@ -6966,7 +7056,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             <div className="text-xs text-gray-500">{(quests || []).filter(q => q.status === 'active').length} active</div>
             <label className="text-[11px] text-gray-400 flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={showCompleted} onChange={e => setShowCompleted(e.target.checked)} className="accent-blue-500" />
-              Show completed
+              Show finished
             </label>
           </div>
           <div className="flex-1 overflow-y-auto space-y-4 custom-scrollbar">
@@ -6992,7 +7082,12 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                           <span className={`text-sm font-bold ${q.status === 'completed' ? 'text-gray-500 line-through' : 'text-white'}`}>{q.title}</span>
                           {trackedQuestId === q.id && <span className="text-[9px] text-amber-400 font-bold shrink-0">TRACKED</span>}
                         </div>
-                        <div className="text-[10px] text-gray-500 mt-0.5 truncate">{q.giver} · {(q.objectives || []).filter(o => !o.done).length} open objectives</div>
+                        <div className="text-[10px] text-gray-500 mt-0.5 truncate">
+                          {q.giver}
+                          {q.status === 'failed' ? ' · failed' : ''}
+                          {q.status === 'active' ? ` · ${(q.objectives || []).filter(o => !o.done).length} open` : ''}
+                          {q.deadlineAt && q.status === 'active' ? ' · deadline' : ''}
+                        </div>
                       </button>
                     ))}
                   </div>
