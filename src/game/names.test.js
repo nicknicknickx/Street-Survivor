@@ -5,6 +5,7 @@ import { createRng } from '../life/rng.js';
 import {
   isRealPersonName,
   isFakePersonName,
+  isNonPersonLabel,
   extractNamesFromText,
   filterPersonNpcs,
   sanitizePhonePeople,
@@ -60,6 +61,10 @@ test('cleanup keeps real people with punctuation and drops only fake people', ()
   assert.equal(isFakePersonName("Sean O'Neil"), false);
   assert.equal(isRealPersonName('Future Vegas'), false);
   assert.equal(isRealPersonName('Dead Zones'), false);
+  assert.equal(isRealPersonName('Cassian Park'), true);
+  assert.equal(isNonPersonLabel("West O'Neil"), false);
+  assert.equal(isNonPersonLabel('Park Lee'), false);
+  assert.equal(isNonPersonLabel('John Handler'), false);
   const kept = filterPersonNpcs([
     { name: "Sean O'Neil", network: ['Bent Cigarette', "Ana-Maria Cole", 'Future Vegas'] },
     { name: 'Bent Cigarette' },

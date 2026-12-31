@@ -6,6 +6,10 @@ export const CITY_DISTRICTS = [
   'Midtown Strip', 'Ironmarket', 'Night Bazaar', 'Transit Hub', 'Old Port'
 ];
 
+const EXTRA_PLACE_LABELS = [
+  'Future Vegas', 'Dead Zones', 'City Limits'
+];
+
 const PLACE_WORDS = /\b(district|limits|row|dock|grid|market|hub|port|alley|street|ave|blvd|warehouse|canal|midtown|upper|lower|old|vegas|zone|zones|sector|catwalk|catwalks|ironmarket|bazaar|transit|east|west|north|south|downtown|uptown|outskirts|block|blocks|plaza|square|park|bridge|terminal|chatter|feed|scanner|network|area|areas|city|cities|town|village|future|past|present)\b/i;
 
 const LOOT_AND_GEAR = [
@@ -86,6 +90,7 @@ function rememberNonPerson(name) {
 
 [
   ...CITY_DISTRICTS,
+  ...EXTRA_PLACE_LABELS,
   ...LOOT_AND_GEAR,
   ...BUSINESS_NAMES,
   ...WORKPLACES,
@@ -133,14 +138,14 @@ export function looksLikePlaceName(name) {
 }
 
 export function isNonPersonLabel(name) {
-  return isFakePersonName(name) || looksLikePlaceName(name);
+  return isFakePersonName(name);
 }
 
 export function isRealPersonName(name) {
   if (!name || typeof name !== 'string') return false;
   const n = name.trim();
   if (n.length < 2 || n.length > 40) return false;
-  if (isNonPersonLabel(n)) return false;
+  if (isNonPersonLabel(n) || looksLikePlaceName(n)) return false;
   if (!/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(n)) return false;
   const words = n.toLowerCase().split(/\s+/);
   if (/^(the|a|an|with|from|near|at|in|on|and|or|but|for|to|of)$/i.test(words[0])) return false;
