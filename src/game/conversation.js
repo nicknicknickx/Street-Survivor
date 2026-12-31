@@ -304,45 +304,134 @@ function commaAsideGroupValid(group) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  return parts.length > 0 && parts.every(isValidCommaAside);
+  return parts.length > 0 && parts.every((p) => /^\s*who\b/i.test(p) || isValidCommaAside(p));
+}
+
+function nameHasRelativeSpeechClause(text, nameIndex, name) {
+  const n = String(name || '');
+  const after = String(text || '').slice(nameIndex + n.length, nameIndex + n.length + 56);
+  return /^\s*,\s*who\b/i.test(after)
+    && new RegExp(
+      `^\\s*,\\s*who\\b[^.]{0,52}\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'i'
+    ).test(after);
 }
 
 function nameIsObjectMention(text, nameIndex, name) {
   const n = String(name || '');
+  if (nameHasRelativeSpeechClause(text, nameIndex, name)) return false;
   const window = String(text || '').slice(Math.max(0, nameIndex - 16), nameIndex + n.length);
   return new RegExp(`\\b(at|for|to|with|near|around|on)\\s+${escapeRe(n)}\\b`, 'i').test(window);
+}
+
+function spanBlockedByLaterSpeaker(text, nameIndex, name, matchEnd) {
+  const span = String(text || '').slice(nameIndex, matchEnd);
+  const afterWhile = span.split(/\bwhile\b/i).pop() || span;
+  const otherSaid = new RegExp(
+    `\\b(?!${escapeRe(String(name))}\\b)[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?\\b[^.]{0,40}\\b(?:${ATTRIBUTION_SPEECH_VERBS})\\b`
+  );
+  const m = afterWhile.match(otherSaid);
+  if (!m || m.index == null) return false;
+  const nameEndInSpan = String(name || '').length;
+  if (m.index < nameEndInSpan) return false;
+  const beforeMatch = afterWhile.slice(0, m.index);
+  if (/,\s*$/.test(beforeMatch)) return false;
+  return true;
 }
 
 function attributionSpeechMatchIndex(near, name, { clause = false } = {}) {
   const text = String(near || '');
   let last = -1;
-  const wordRe = clause
-    ? new RegExp(
-      `\\b${escapeRe(String(name))}\\b[^.]{0,64}\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
-      'gi'
-    )
-    : new RegExp(
-      `\\b${escapeRe(String(name))}\\b(?:\\s+[A-Za-z'\u2019-]+){0,2}\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
-      'gi'
-    );
-  const commaRe = clause
-    ? null
-    : new RegExp(
-      `\\b${escapeRe(String(name))}\\b((?:\\s*,\\s*[A-Za-z'\u2019-]+)+)\\s*,\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
-      'gi'
-    );
-  const tryRecord = (m) => {
+  const record = (m) => {
     if (m?.index == null) return;
     if (nameIsObjectMention(text, m.index, name)) return;
-    if (m[1] && commaRe && !commaAsideGroupValid(m[1])) return;
+    if (m[2] != null && m[1] && !commaAsideGroupValid(m[1])) return;
+    if (clause && spanBlockedByLaterSpeaker(text, m.index, name, m.index + m[0].length)) return;
     last = m.index;
   };
-  let m;
-  while ((m = wordRe.exec(text)) !== null) tryRecord(m);
-  if (commaRe) {
-    while ((m = commaRe.exec(text)) !== null) tryRecord(m);
+  const patterns = [
+    new RegExp(
+      `\\b${escapeRe(String(name))}\\b(?:\\s+[A-Za-z'\u2019-]+){0,2}\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    ),
+    new RegExp(
+      `\\b${escapeRe(String(name))}\\b((?:\\s*,\\s*(?:[A-Za-z'\u2019-]+|who\\b[^,]{0,48})))+\\s*,\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    ),
+    new RegExp(
+      `\\b${escapeRe(String(name))}\\b\\s*,\\s*who\\b[^.]{0,56}\\s*,\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    ),
+  ];
+  if (clause) {
+    patterns.push(
+      new RegExp(
+        `\\b${escapeRe(String(name))}\\b[^.]{0,72}\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+        'gi'
+      )
+    );
+  }
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(text)) !== null) record(m);
   }
   return last;
+}
+
+function leadInAttributionText(beforeClause) {
+  const parts = String(beforeClause || '').split(/\s+\b(?:while|when|as|though|although)\s+\b/i);
+  return parts[parts.length - 1].trim() || String(beforeClause || '').trim();
+}
+
+function isKnownSpeakerName(name, nameLabels, npcTokens) {
+  const lower = String(name || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (nameLabels.some((l) => String(l).toLowerCase() === lower)) return true;
+  return npcTokens.some((t) => {
+    const tl = String(t).toLowerCase();
+    return tl === lower || tl.startsWith(`${lower} `) || lower.startsWith(`${tl.split(/\s+/)[0]} `);
+  });
+}
+
+function findForeignSpeechAttribution(near, nameLabels, npcTokens) {
+  const text = String(near || '');
+  const patterns = [
+    new RegExp(
+      `\\b([A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?)\\b\\s*,\\s*who\\b[^.]{0,56}\\s*,\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    ),
+    new RegExp(
+      `\\b([A-Z][a-z]+(?:\\s+[A-Z][a-z]+)?)\\b(?:\\s+[A-Za-z'\u2019-]+){0,2}\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    ),
+  ];
+  let last = null;
+  for (const re of patterns) {
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const foreignName = m[1];
+      if (isKnownSpeakerName(foreignName, nameLabels, npcTokens)) continue;
+      if (nameIsObjectMention(text, m.index, foreignName)) continue;
+      if (!last || m.index > last.pos) last = { pos: m.index, name: foreignName };
+    }
+  }
+  return last;
+}
+
+function dominantAttributionSide(near, nameLabels, npcTokens, { clause = false } = {}) {
+  let bestPos = -1;
+  let bestSide = null;
+  const bump = (pos, side) => {
+    if (pos > bestPos) {
+      bestPos = pos;
+      bestSide = side;
+    }
+  };
+  for (const label of nameLabels) bump(attributionSpeechMatchIndex(near, label, { clause }), 'player');
+  for (const n of npcTokens) bump(attributionSpeechMatchIndex(near, n, { clause }), 'npc');
+  const foreign = findForeignSpeechAttribution(near, nameLabels, npcTokens);
+  if (foreign && foreign.pos > bestPos) return { side: null, foreign: true };
+  return { side: bestSide, foreign: false };
 }
 
 function attributionSpeechByName(near, name) {
@@ -362,26 +451,7 @@ function npcAttributionTokens(npcFirst, participants) {
 }
 
 function nearestAttributionSpeakerSide(near, nameLabels, npcTokens, { clause = false } = {}) {
-  let bestSide = null;
-  let bestPos = -1;
-  let bestName = null;
-  for (const label of nameLabels) {
-    const pos = attributionSpeechMatchIndex(near, label, { clause });
-    if (pos > bestPos) {
-      bestPos = pos;
-      bestSide = 'player';
-      bestName = label;
-    }
-  }
-  for (const n of npcTokens) {
-    const pos = attributionSpeechMatchIndex(near, n, { clause });
-    if (pos > bestPos) {
-      bestPos = pos;
-      bestSide = 'npc';
-      bestName = n;
-    }
-  }
-  return bestSide;
+  return dominantAttributionSide(near, nameLabels, npcTokens, { clause }).side;
 }
 
 function namedAttributionBeforePronoun(afterTag, nameLabels, npcTokens) {
@@ -401,16 +471,30 @@ function namedAttributionBeforePronoun(afterTag, nameLabels, npcTokens) {
   return bestSide;
 }
 
-function attributionSpeakerSideForQuote(text, quoteIndex, quoteLen, nameLabels, npcTokens) {
+function quoteAttributedToForeignSpeaker(text, quoteIndex, quoteLen, nameLabels, npcTokens) {
   const { beforeClause, afterTag } = attributionRegionsForQuote(text, quoteIndex, quoteLen);
+  if (/\b(he|she)\s+said\b/i.test(afterTag)) return false;
+  const lead = leadInAttributionText(beforeClause);
+  const combined = `${afterTag} ${lead}`.trim();
+  if (!combined) return false;
+  const known = dominantAttributionSide(combined, nameLabels, npcTokens, { clause: true });
+  if (known.side) return false;
+  const foreign = findForeignSpeechAttribution(combined, nameLabels, npcTokens);
+  return Boolean(foreign);
+}
+
+function attributionSpeakerSideForQuote(text, quoteIndex, quoteLen, nameLabels, npcTokens) {
+  if (quoteAttributedToForeignSpeaker(text, quoteIndex, quoteLen, nameLabels, npcTokens)) return null;
+  const { beforeClause, afterTag } = attributionRegionsForQuote(text, quoteIndex, quoteLen);
+  const lead = leadInAttributionText(beforeClause);
   const namedBeforePronoun = namedAttributionBeforePronoun(afterTag, nameLabels, npcTokens);
   if (namedBeforePronoun) return namedBeforePronoun;
+  const afterResult = dominantAttributionSide(afterTag, nameLabels, npcTokens, { clause: false });
+  if (afterResult.side) return afterResult.side;
   if (/\b(he|she)\s+said\b/i.test(afterTag)) {
-    return nearestAttributionSpeakerSide(beforeClause, nameLabels, npcTokens, { clause: true });
+    return dominantAttributionSide(lead, nameLabels, npcTokens, { clause: true }).side;
   }
-  const afterSide = nearestAttributionSpeakerSide(afterTag, nameLabels, npcTokens, { clause: false });
-  if (afterSide) return afterSide;
-  return nearestAttributionSpeakerSide(beforeClause, nameLabels, npcTokens, { clause: true });
+  return dominantAttributionSide(lead, nameLabels, npcTokens, { clause: true }).side;
 }
 
 function playerSaidInAttributionWindow(near, nameLabels) {
@@ -520,6 +604,9 @@ export function synthesizeNpcReplyFromNarrative(narrative, participants, playerL
     const quoteText = quotes[i][1];
     const idx = quotes[i].index;
     const qLen = quotes[i][0].length;
+    const names = playerNameLabelsOnly(playerLabels);
+    const npcTok = npcAttributionTokens(first, participants);
+    if (quoteAttributedToForeignSpeaker(text, idx, qLen, names, npcTok)) continue;
     if (playerOwnsAttributedQuote(text, idx, qLen, quoteText, playerLabels, first, who)) continue;
     if (narrativeAttributesQuoteToNpc(text, idx, qLen, first, playerLabels, participants)) {
       return { speaker: who, text: quoteText.trim() };

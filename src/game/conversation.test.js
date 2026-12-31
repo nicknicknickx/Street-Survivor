@@ -372,6 +372,39 @@ test('comma aside before said still attributes NPC quote', () => {
   assert.match(line.text, /never there/i);
 });
 
+test('relative who said after preposition still credits player', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias turned to Grant, who said, "I need answers."',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+});
+
+test('after-quote who aside still attributes NPC', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    '"I was never there that night," Elias, who was shaking, said.',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /never there/i);
+});
+
+test('third-party while clause does not steal quote for participant NPC', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias watched the door while Mira said, "Stay back."',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+});
+
 test('unquoted said narration is not synthesized as dialogue', () => {
   assert.equal(
     synthesizeNpcReplyFromNarrative(
