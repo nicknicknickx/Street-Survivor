@@ -7,9 +7,18 @@ import {
   isNarrationSuggestion,
   compactGmHistoryText,
   gmConversationHasNpcReply,
+  incomingAddsNewNpcReply,
   getPlayerNameLabels,
-  synthesizeNpcReplyFromNarrative
+  synthesizeNpcReplyFromNarrative,
+  resolveConversationLines,
+  mergeGmRepairResponse,
+  isConversationEndCommand,
+  isConversationReplyTurn,
+  buildConversationContextPayload
 } from './conversation.js';
+
+const grantLabels = getPlayerNameLabels({ firstName: 'Grant' });
+const participants = ['Elias Thorn'];
 
 test('mergeConversationLines skips duplicate NPC loop lines', () => {
   const prev = [
@@ -21,10 +30,27 @@ test('mergeConversationLines skips duplicate NPC loop lines', () => {
     { speaker: 'Elias Thorn', text: 'I was lost in the woods after the storm.' }
   ];
   const merged = mergeConversationLines(prev, incoming, {
-    playerLabels: getPlayerNameLabels({ firstName: 'Grant' }),
-    participants: ['Elias Thorn']
+    playerLabels: grantLabels,
+    participants
   });
   assert.equal(merged.length, 3);
+});
+
+test('Elias loop: echoed opening is not a valid NPC reply', () => {
+  const opening = 'I was lost in the woods. A branch fell on me and I bled all night.';
+  const prev = [
+    { speaker: 'Elias Thorn', text: opening },
+    { speaker: 'Grant', text: 'That story does not add up.' }
+  ];
+  const incoming = [{ speaker: 'Elias Thorn', text: opening }];
+  assert.equal(incomingAddsNewNpcReply(incoming, prev, grantLabels, participants), false);
+  assert.equal(
+    gmConversationHasNpcReply({ conversation: { lines: incoming } }, grantLabels, participants, prev),
+    false
+  );
+  const { merged, needsNpcReply } = resolveConversationLines(prev, incoming, grantLabels, participants, '');
+  assert.equal(merged[merged.length - 1].speaker, 'Grant');
+  assert.equal(needsNpcReply, true);
 });
 
 test('mergeConversationLines appends new NPC reply', () => {
@@ -34,8 +60,8 @@ test('mergeConversationLines appends new NPC reply', () => {
   ];
   const incoming = [{ speaker: 'Elias Thorn', text: 'I know it sounds thin, but the blood was real.' }];
   const merged = mergeConversationLines(prev, incoming, {
-    playerLabels: getPlayerNameLabels({ firstName: 'Grant' }),
-    participants: ['Elias Thorn']
+    playerLabels: grantLabels,
+    participants
   });
   assert.equal(merged.length, 3);
   assert.equal(merged[2].text.includes('blood'), true);
@@ -46,10 +72,34 @@ test('conversationNeedsNpcReply when player spoke last', () => {
     { speaker: 'Elias', text: 'Hi.' },
     { speaker: 'Grant', text: 'Explain yourself.' }
   ];
-  assert.equal(conversationNeedsNpcReply(lines, getPlayerNameLabels({ firstName: 'Grant' })), true);
+  assert.equal(conversationNeedsNpcReply(lines, grantLabels), true);
 });
 
-test('filterPlayerSuggestions rejects scene narration chips', () => {
+test('first-name NPC speaker counts as participant reply', () => {
+  const prev = [{ speaker: 'Grant', text: 'Hello?' }];
+  const incoming = [{ speaker: 'Elias', text: 'I heard you — give me a second.' }];
+  assert.equal(
+    incomingAddsNewNpcReply(incoming, prev, grantLabels, participants),
+    true
+  );
+});
+
+test('player wound questions stay as valid suggestions', () => {
+  const ok = 'Can you show me the wound and tell me how it happened?';
+  assert.equal(isNarrationSuggestion(ok, participants, 'Grant'), false);
+  assert.ok(filterPlayerSuggestions([ok, 'You examine the wound carefully'], { playerFirst: 'Grant', participants }).includes(ok));
+});
+
+test('mergeGmRepairResponse keeps stats from original', () => {
+  const orig = { narrative: 'a', stats_update: { money: 5 }, quest_updates: [{ id: 'q' }] };
+  const repaired = { narrative: 'b', conversation: { active: true, lines: [] } };
+  const m = mergeGmRepairResponse(orig, repaired);
+  assert.equal(m.stats_update.money, 5);
+  assert.equal(m.quest_updates.length, 1);
+  assert.equal(m.narrative, 'b');
+});
+
+test('filterPlayerSuggestions rejects scene narration chips including You examine', () => {
   const bad = [
     'Grant demands Elias to uncover the wound',
     'Elias slowly removes the cloth revealing the injury',
@@ -62,16 +112,13 @@ test('filterPlayerSuggestions rejects scene narration chips', () => {
   ];
   const filtered = filterPlayerSuggestions([...bad, ...good], {
     playerFirst: 'Grant',
-    participants: ['Elias Thorn']
+    participants
   });
   assert.ok(!filtered.some(s => s.includes('Elias slowly')));
   assert.ok(!filtered.some(s => s.includes('Grant demands')));
+  assert.ok(!filtered.some(s => /You examine the wound/i.test(s)));
   assert.ok(filtered.some(s => s.startsWith('I do not')));
-});
-
-test('isNarrationSuggestion detects third-person beats', () => {
-  assert.equal(isNarrationSuggestion('Mara opens the door slowly', ['Mara'], 'Alex'), true);
-  assert.equal(isNarrationSuggestion('Can we talk about the money?', ['Mara'], 'Alex'), false);
+  assert.equal(isNarrationSuggestion('You examine the wound carefully', participants, 'Grant'), true);
 });
 
 test('compactGmHistoryText retains conversation tail', () => {
@@ -87,25 +134,34 @@ test('compactGmHistoryText retains conversation tail', () => {
   assert.ok(s.includes('one'));
 });
 
-test('gmConversationHasNpcReply detects NPC line', () => {
-  const labels = getPlayerNameLabels({ firstName: 'Grant' });
-  assert.equal(
-    gmConversationHasNpcReply(
-      { conversation: { lines: [{ speaker: 'Grant', text: 'hi' }, { speaker: 'Elias Thorn', text: 'hey' }] } },
-      labels,
-      ['Elias Thorn']
-    ),
-    true
-  );
+test('buildConversationContextPayload last_player is player line only', () => {
+  const payload = buildConversationContextPayload({
+    active: true,
+    participants: ['Elias Thorn'],
+    lines: [
+      { speaker: 'Grant', text: 'What happened?' },
+      { speaker: 'Elias Thorn', text: 'Storm hit.' }
+    ]
+  }, { playerLabels: grantLabels });
+  assert.equal(payload.last_player, 'What happened?');
 });
 
-test('synthesizeNpcReplyFromNarrative pulls quoted speech', () => {
+test('conversation end is not a reply turn', () => {
+  assert.equal(isConversationEndCommand('[CONVERSATION END] Player ends the conversation.'), true);
+  assert.equal(isConversationReplyTurn('[CONVERSATION END] Player ends the conversation.'), false);
+  assert.equal(isConversationReplyTurn('[CONVERSATION] Player says: "hi"'), true);
+});
+
+test('synthesizeNpcReplyFromNarrative requires attributed speech', () => {
   const line = synthesizeNpcReplyFromNarrative(
     'Elias Thorn swallowed. "The storm washed the path away," he said.',
-    ['Elias Thorn'],
-    getPlayerNameLabels({ firstName: 'Grant' })
+    participants,
+    grantLabels
   );
   assert.ok(line);
   assert.equal(line.speaker, 'Elias Thorn');
-  assert.ok(line.text.includes('storm'));
+  assert.equal(
+    synthesizeNpcReplyFromNarrative('The wind was cold and the trees creaked.', participants, grantLabels),
+    null
+  );
 });

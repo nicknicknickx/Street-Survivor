@@ -31,7 +31,11 @@ export function isParticipantSpeaker(speaker, participants = [], playerLabels) {
   if (isPlayerSpeaker(speaker, playerLabels)) return false;
   const s = String(speaker || '').trim().toLowerCase();
   if (!s) return false;
-  return (participants || []).some(p => String(p).trim().toLowerCase() === s);
+  return (participants || []).some(p => {
+    const pl = String(p).trim().toLowerCase();
+    if (!pl) return false;
+    return pl === s || pl.split(/\s+/)[0] === s || pl.startsWith(`${s} `);
+  });
 }
 
 /** Merge GM incoming lines without duplicating history or NPC stuck-loops. */
@@ -99,16 +103,18 @@ export function compactGmHistoryText(gm) {
   }
 }
 
-export function buildConversationContextPayload(conversation, { maxLines = 14 } = {}) {
+export function buildConversationContextPayload(conversation, { maxLines = 14, playerLabels } = {}) {
   if (!conversation?.active && conversation?.active !== undefined) return null;
   if (!conversation) return null;
   const lines = (conversation.lines || []).slice(-maxLines);
+  const labels = playerLabels || new Set(['you', 'player', 'me']);
+  const lastPlayerLine = [...lines].reverse().find(l => l?.text && isPlayerSpeaker(l.speaker, labels));
   return {
     participants: conversation.participants,
     location: conversation.location,
     line_count: (conversation.lines || []).length,
     lines,
-    last_player: [...lines].reverse().find(l => l?.text)?.text?.slice(0, 200)
+    last_player: lastPlayerLine?.text?.slice(0, 200) || null
   };
 }
 
@@ -150,8 +156,9 @@ export function isNarrationSuggestion(text, npcNames = [], playerFirst = 'You') 
     }
   }
 
-  if (/^(you|the player)\s+(examines|watches|demands|sees|smells|notices)\b/i.test(t)) return true;
-  if (/\b(revealing the|uncovering the|the wound|the injury)\b/i.test(t) && !/^i\b/i.test(t) && !/\?/.test(t)) {
+  const playerActionNarration = /^(you|the player)\s+([\w]+\s+){0,3}(examine|examines|watch|watches|demand|demands|see|sees|smell|smells|notice|notices|reach|reaches|pull|pulls|remove|removes|uncover|uncovers|reveal|reveals|lift|lifts|study|studies|inspect|inspects|check|checks)\b/i;
+  if (playerActionNarration.test(t)) return true;
+  if (/\b(revealing the|uncovering the)\b/i.test(t) && !/^i\b/i.test(t) && !/\?/.test(t)) {
     return true;
   }
 
@@ -172,12 +179,30 @@ export function defaultPlayerSuggestions(participants = [], focus = {}) {
   ].slice(0, 5);
 }
 
+export function isConversationEndCommand(command) {
+  return /^\[CONVERSATION END\]/.test(String(command || ''));
+}
+
 export function isConversationCommand(command) {
   return /^\[CONVERSATION(\s|$|])/.test(String(command || ''));
 }
 
+/** Player line / start turns that expect an NPC reply — not END. */
+export function isConversationReplyTurn(command) {
+  const c = String(command || '');
+  if (isConversationEndCommand(c)) return false;
+  return /^\[CONVERSATION\]/.test(c) || /^\[CONVERSATION START\]/.test(c);
+}
+
+export function conversationStillActive(gmResponse) {
+  const conv = gmResponse?.conversation;
+  if (!conv) return false;
+  if (conv.end === true || conv.active === false) return false;
+  return true;
+}
+
 export function shouldAttemptConversationRepair(command, mergedLines, playerLabels, participants) {
-  if (!isConversationCommand(command)) return false;
+  if (!isConversationReplyTurn(command)) return false;
   if (!conversationNeedsNpcReply(mergedLines, playerLabels)) return false;
   return true;
 }
@@ -194,9 +219,36 @@ export function conversationRepairPrompt(charData, participants) {
   );
 }
 
-export function gmConversationHasNpcReply(gmResponse, playerLabels, participants) {
+/** True if incoming contains an NPC line that is not already in prior talk history. */
+export function incomingAddsNewNpcReply(incoming, prevLines, playerLabels, participants) {
+  const priorNpcKeys = new Set(
+    (prevLines || [])
+      .filter(l => l?.text && !isPlayerSpeaker(l.speaker, playerLabels))
+      .map(l => lineKey(l))
+  );
+  const npcLines = lastIncomingNpcLines(incoming, playerLabels, participants);
+  return npcLines.some(l => {
+    const key = lineKey(l);
+    return key && !priorNpcKeys.has(key);
+  });
+}
+
+export function gmConversationHasNpcReply(gmResponse, playerLabels, participants, prevLines = []) {
   const incoming = gmResponse?.conversation?.lines || [];
-  return lastIncomingNpcLines(incoming, playerLabels, participants).some(l => String(l.text || '').trim());
+  return incomingAddsNewNpcReply(incoming, prevLines, playerLabels, participants);
+}
+
+function narrativeAttributesQuoteToNpc(text, quoteIndex, npcFirst, playerLabels, participants) {
+  const near = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
+  if (new RegExp(`\\b${escapeRe(npcFirst)}\\b`, 'i').test(near)) return true;
+  if (!/\b(said|asks|replied|whispers|mutters|yells)\b/i.test(near)) return false;
+  for (const p of participants || []) {
+    const pf = String(p).split(/\s+/)[0];
+    if (pf && new RegExp(`\\b${escapeRe(pf)}\\b`, 'i').test(near)) return pf.toLowerCase() === npcFirst.toLowerCase();
+  }
+  const playerHits = [...(playerLabels || [])].filter(l => l && l.length > 1 && new RegExp(`\\b${escapeRe(l)}\\b`, 'i').test(near));
+  if (playerHits.length) return false;
+  return /\b(said|asks|replied|whispers|mutters)\b/i.test(near);
 }
 
 export function synthesizeNpcReplyFromNarrative(narrative, participants, playerLabels) {
@@ -204,11 +256,45 @@ export function synthesizeNpcReplyFromNarrative(narrative, participants, playerL
   if (!text) return null;
   const who = participants?.[0];
   if (!who) return null;
+  const first = who.split(/\s+/)[0];
   const quote = text.match(/["""]([^"""]{12,220})["""]/);
-  if (quote?.[1] && !isPlayerSpeaker(who, playerLabels)) {
-    return { speaker: who, text: quote[1].trim() };
+  if (quote?.[1]) {
+    const idx = text.indexOf(quote[0]);
+    if (narrativeAttributesQuoteToNpc(text, idx, first, playerLabels, participants)) {
+      return { speaker: who, text: quote[1].trim() };
+    }
+    return null;
   }
-  const said = text.match(new RegExp(`${escapeRe(who.split(' ')[0])}[^.]{0,40}\\bsaid[,]?\\s+["""']?([^."""]{12,200})`, 'i'));
-  if (said?.[1]) return { speaker: who, text: said[1].trim() };
+  const said = text.match(new RegExp(`${escapeRe(first)}[^.]{0,40}\\b(said|whispers|mutters|asks)[,]?\\s+["""']?([^."""]{12,200})`, 'i'));
+  if (said?.[2]) return { speaker: who, text: said[2].trim() };
   return null;
+}
+
+/** Keep economy / quest / NPC updates from the first GM answer when repair only fixes dialogue. */
+export function mergeGmRepairResponse(original, repaired) {
+  if (!repaired || typeof repaired !== 'object') return original;
+  return {
+    ...original,
+    narrative: repaired.narrative || original.narrative,
+    conversation: repaired.conversation || original.conversation,
+    image_prompt: repaired.image_prompt || original.image_prompt,
+    suggestions: repaired.suggestions || original.suggestions
+  };
+}
+
+/**
+ * Full merge path for tests: GM echoes an old NPC line does not satisfy the player.
+ */
+export function resolveConversationLines(prevLines, incoming, playerLabels, participants, narrative = '') {
+  let merged = mergeConversationLines(prevLines, incoming, { playerLabels, participants });
+  const hadNewNpc = incomingAddsNewNpcReply(incoming, prevLines, playerLabels, participants);
+  let needsNpcReply = conversationNeedsNpcReply(merged, playerLabels);
+  if (needsNpcReply && !hadNewNpc && narrative) {
+    const synth = synthesizeNpcReplyFromNarrative(narrative, participants, playerLabels);
+    if (synth) {
+      merged = mergeConversationLines(merged, [synth], { playerLabels, participants });
+      needsNpcReply = conversationNeedsNpcReply(merged, playerLabels);
+    }
+  }
+  return { merged, needsNpcReply, hadNewNpc };
 }

@@ -20,10 +20,21 @@ import {
   gmConversationHasNpcReply,
   synthesizeNpcReplyFromNarrative,
   defaultPlayerSuggestions,
-  isConversationCommand
+  isConversationCommand,
+  isConversationReplyTurn,
+  isConversationEndCommand,
+  conversationStillActive,
+  mergeGmRepairResponse
 } from './game/conversation.js';
-import { mergeQuestUpdates, migrateQuestsFromSave, questSummaryForGm, applyQuestDeadlines } from './game/quests.js';
-import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
+import { mergeQuestUpdates, migrateQuestsFromSave, questSummaryForGm, applyQuestDeadlines, applyQuestSettlements, questsByStatus } from './game/quests.js';
+import { pickLifeEventHook, filterActionPrompts, applyLifeEventHook } from './game/events.js';
+import {
+  migrateRelationshipMemories,
+  recordRelationshipMemory,
+  relationshipMemoriesForGm,
+  ingestNpcRapportMemories,
+  detectFavorFromPlayerLine
+} from './game/relationships.js';
 
 
     
@@ -507,6 +518,7 @@ import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
       trackedQuestId: state.trackedQuestId || null,
       worldItems: state.worldItems || [],
       conversation: state.conversation || null,
+      relationshipMemories: migrateRelationshipMemories(state.relationshipMemories),
       weather: state.weather || { id: 'overcast', label: 'Overcast', icon: '☁' },
       streetEvents: state.streetEvents || [],
       nearbyBusinesses: state.nearbyBusinesses || [],
@@ -1862,7 +1874,9 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const [worldItems, setWorldItems] = useState([]);
       const [conversation, setConversation] = useState(null);
       const conversationRef = useRef(null);
-      const lastLifeEventHookRef = useRef('');
+      const lastLifeEventHookRef = useRef(null);
+      const pendingLifeEventRef = useRef(null);
+      const [relationshipMemories, setRelationshipMemories] = useState([]);
       const processCommandRef = useRef(null);
       const liveRef = useRef({});
       const cityCastRef = useRef([]);
@@ -1983,6 +1997,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         setTrackedQuestId(t.trackedQuestId || null);
         setWorldItems(Array.isArray(t.worldItems) ? t.worldItems : []);
         setConversation(t.conversation || null);
+        setRelationshipMemories(migrateRelationshipMemories(t.relationshipMemories));
         setWeather(t.weather || WEATHER_STATES[1]);
         setStreetEvents(Array.isArray(t.streetEvents) ? t.streetEvents : []);
         setNearbyBusinesses(Array.isArray(t.nearbyBusinesses) ? t.nearbyBusinesses : []);
@@ -2181,7 +2196,11 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             `inv=${JSON.stringify((currentState.inventory || []).slice(0, 10).map(i => ({ name: i.name, type: i.type })))}`,
             `ground=${JSON.stringify((liveRef.current.worldItems || worldItems || []).filter(w => !w.location || String(w.location).toLowerCase().includes(String(location || '').toLowerCase()) || String(location || '').toLowerCase().includes(String(w.location || '').toLowerCase())).map(w => w.name).slice(0, 6))}`,
             `quests=${JSON.stringify(questSummaryForGm(liveRef.current.quests || quests || [], 5))}`,
-            `conversation=${liveTalk ? JSON.stringify(buildConversationContextPayload(liveTalk, { maxLines: 16 })) : 'none'}`,
+            `conversation=${liveTalk ? JSON.stringify(buildConversationContextPayload(liveTalk, {
+              maxLines: 16,
+              playerLabels: getPlayerNameLabels(currentState.charData || charData)
+            })) : 'none'}`,
+            `relationship_memory=${JSON.stringify(relationshipMemoriesForGm(liveRef.current.relationshipMemories || relationshipMemories, (liveTalk?.participants || []), 8))}`,
             (() => {
               const hr = clockSrc.getHours();
               const hook = pickLifeEventHook({
@@ -2190,12 +2209,13 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                 location: currentState.location || location,
                 stats: currentState.stats || {},
                 questCount: (liveRef.current.quests || quests || []).filter(q => q.status === 'active').length,
-                lastHookId: lastLifeEventHookRef.current,
+                lastHookId: lastLifeEventHookRef.current?.id || lastLifeEventHookRef.current || '',
                 gameTimeIso: clockSrc.toISOString()
               });
               if (hook) {
-                lastLifeEventHookRef.current = hook.id;
-                return `life_event_hook=${hook.hook} (weave a concrete choice or outcome if it fits; skip if it would derail an active conversation)`;
+                lastLifeEventHookRef.current = hook;
+                pendingLifeEventRef.current = hook;
+                return `life_event_hook=${hook.hook} (resolve with a concrete choice, cost, or reward in narrative and stats — not flavor only)`;
               }
               return '';
             })(),
@@ -2412,14 +2432,15 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             }
           }
           const liveTalkForRepair = conversationRef.current || conversation;
-          if (liveTalkForRepair?.active && isConversationCommand(command)) {
+          if (liveTalkForRepair?.active && isConversationReplyTurn(command) && conversationStillActive(gmResponse)) {
             const playerLabels = getPlayerNameLabels(liveRef.current.charData || charData);
             const participants = sanitizeConversationParticipants(
               liveTalkForRepair.participants || [],
               liveRef.current.charData?.firstName || charData?.firstName
             );
-            const needsReply = conversationNeedsNpcReply(liveTalkForRepair.lines, playerLabels);
-            const hasNpc = gmConversationHasNpcReply(gmResponse, playerLabels, participants);
+            const prevTalkLines = liveTalkForRepair.lines || [];
+            const needsReply = conversationNeedsNpcReply(prevTalkLines, playerLabels);
+            const hasNpc = gmConversationHasNpcReply(gmResponse, playerLabels, participants, prevTalkLines);
             if (needsReply && !hasNpc) {
               const again = await groqRequest(PLAY_MODELS[0], apiKey, {
                 messages: chatMessages.concat([{
@@ -2437,22 +2458,21 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                   repaired = JSON.parse((jsonMatch ? jsonMatch[0] : again.text).replace(/```json|```/g, '').trim());
                 } catch (_) { repaired = null; }
               }
-              const repairedNpc = repaired && gmConversationHasNpcReply(repaired, playerLabels, participants);
-              if (repaired?.narrative && repairedNpc) gmResponse = repaired;
+              const repairedNpc = repaired && gmConversationHasNpcReply(repaired, playerLabels, participants, prevTalkLines);
+              if (repaired?.narrative && repairedNpc) gmResponse = mergeGmRepairResponse(gmResponse, repaired);
               else if (repaired?.narrative) {
                 const synth = synthesizeNpcReplyFromNarrative(repaired.narrative, participants, playerLabels);
                 if (synth) {
-                  gmResponse = {
-                    ...gmResponse,
+                  gmResponse = mergeGmRepairResponse(gmResponse, {
                     ...repaired,
                     conversation: {
                       ...(repaired.conversation || gmResponse.conversation || {}),
                       active: true,
                       participants: participants.length ? participants : (gmResponse.conversation?.participants || []),
-                      lines: [...(gmResponse.conversation?.lines || []), synth]
+                      lines: [...(repaired.conversation?.lines || gmResponse.conversation?.lines || []), synth]
                     }
-                  };
-                } else gmResponse = { ...gmResponse, ...repaired };
+                  });
+                } else gmResponse = mergeGmRepairResponse(gmResponse, repaired);
               }
             }
           }
@@ -2503,7 +2523,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           if (gmResponse.live_bio || gmResponse.liveBio) {
             newCharData.liveBio = gmResponse.live_bio || gmResponse.liveBio;
           }
-          const newStats = { ...currentState.stats, ...(gmResponse.stats_update || {}) };
+          let newStats = { ...currentState.stats, ...(gmResponse.stats_update || {}) };
           const newHealth = { ...currentState.healthData, ...(gmResponse.health_update || {}) };
 
           let newInv = [...(currentState.inventory || [])];
@@ -2571,12 +2591,27 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           }
 
           // Quests
+          const prevQuestsList = liveRef.current.quests || quests || [];
           let newQuests = mergeQuestUpdates(
-            liveRef.current.quests || quests || [],
+            prevQuestsList,
             gmResponse.quest_updates || [],
             newTime.toISOString()
           );
           newQuests = applyQuestDeadlines(newQuests, newTime.toISOString());
+          let questSettlementNpcs = currentState.npcs;
+          {
+            const settled = applyQuestSettlements(prevQuestsList, newQuests, {
+              stats: newStats,
+              inventory: newInv,
+              npcs: currentState.npcs
+            });
+            newQuests = settled.quests;
+            newStats = settled.stats;
+            newInv = settled.inventory;
+            questSettlementNpcs = settled.npcs;
+            (settled.log || []).forEach(line => pushLog('system', line));
+            currentState = { ...currentState, npcs: questSettlementNpcs };
+          }
           // If GM marks tracked on a quest, sync trackedQuestId
           let newTracked = trackedQuestId;
           const forceTrack = newQuests.find(q => q.tracked && q.status === 'active');
@@ -2584,7 +2619,11 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
 
           // Conversation state
           let newConversation = conversationRef.current || conversation;
-          if (gmResponse.conversation) {
+          if (isConversationEndCommand(command)) {
+            newConversation = null;
+            conversationRef.current = null;
+            liveRef.current = { ...liveRef.current, conversation: null };
+          } else if (gmResponse.conversation) {
             const c = gmResponse.conversation;
             if (c.end || c.active === false) {
               newConversation = null;
@@ -2602,9 +2641,38 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                 playerLabels,
                 participants: fallbackParticipants
               });
-              if (isConversationCommand(command) && conversationNeedsNpcReply(merged, playerLabels)) {
+              if (isConversationReplyTurn(command) && conversationStillActive(gmResponse)
+                && conversationNeedsNpcReply(merged, playerLabels)) {
+                const again = await groqRequest(PLAY_MODELS[0], apiKey, {
+                  messages: chatMessages.concat([{
+                    role: 'user',
+                    content: conversationRepairPrompt(liveRef.current.charData || charData, fallbackParticipants)
+                  }]),
+                  temperature: 0.5,
+                  max_tokens: GM_MAX_TOKENS,
+                  jsonMode: false
+                }, GM_TIMEOUT_MS);
+                let repaired = null;
+                if (again?.response?.ok && again.text && (again.data?.choices?.[0]?.finish_reason || '') !== 'length') {
+                  try {
+                    const jsonMatch = again.text.match(/\{[\s\S]*\}/);
+                    repaired = JSON.parse((jsonMatch ? jsonMatch[0] : again.text).replace(/```json|```/g, '').trim());
+                  } catch (_) { repaired = null; }
+                }
+                if (repaired?.conversation?.lines?.length
+                  && gmConversationHasNpcReply(repaired, playerLabels, fallbackParticipants, merged)) {
+                  gmResponse = mergeGmRepairResponse(gmResponse, repaired);
+                  merged = mergeConversationLines(merged, repaired.conversation.lines, {
+                    playerLabels,
+                    participants: fallbackParticipants
+                  });
+                }
+              }
+              if (conversationNeedsNpcReply(merged, playerLabels)) {
                 const synth = synthesizeNpcReplyFromNarrative(gmResponse.narrative, fallbackParticipants, playerLabels);
-                if (synth) merged = mergeConversationLines(merged, [synth], { playerLabels, participants: fallbackParticipants });
+                if (synth) {
+                  merged = mergeConversationLines(merged, [synth], { playerLabels, participants: fallbackParticipants });
+                }
               }
               const focusNpc = (liveRef.current.npcs || npcs || []).find(
                 n => String(n?.name || '').toLowerCase() === String(fallbackParticipants[0] || '').toLowerCase()
@@ -2624,7 +2692,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                 location: gmResponse.location || location
               };
             }
-          } else if (isConversationCommand(command) && (conversationRef.current || conversation)?.active) {
+          } else if (isConversationReplyTurn(command) && (conversationRef.current || conversation)?.active) {
             const latest = conversationRef.current || conversation;
             const playerLabels = getPlayerNameLabels(liveRef.current.charData || charData);
             const participants = sanitizeConversationParticipants(latest.participants || [], liveRef.current.charData?.firstName);
@@ -2964,8 +3032,71 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             };
           }
 
-          // Delayed consequences queue
+          let newRelationshipMemories = migrateRelationshipMemories(
+            liveRef.current.relationshipMemories || relationshipMemories
+          );
+          const pendingHook = pendingLifeEventRef.current;
           let newConsequences = [...(liveRef.current.consequences || consequences || [])];
+          if (pendingHook) {
+            pendingLifeEventRef.current = null;
+            const lifeFx = applyLifeEventHook(
+              pendingHook,
+              { consequences: newConsequences },
+              newTime.toISOString(),
+              newTime.getTime()
+            );
+            newConsequences = lifeFx.consequences;
+            if (lifeFx.statsDelta.money) {
+              newStats = { ...newStats, money: Math.max(0, Number(newStats.money || 0) + lifeFx.statsDelta.money) };
+            }
+            if (lifeFx.statsDelta.heat) {
+              newStats = { ...newStats, heat: Math.min(100, (newStats.heat || 0) + (lifeFx.statsDelta.heat || 0)) };
+            }
+            if (lifeFx.statsDelta.hunger) {
+              newStats = { ...newStats, hunger: Math.min(100, (newStats.hunger || 0) + (lifeFx.statsDelta.hunger || 0)) };
+            }
+            if (lifeFx.livingText) {
+              const clock = newTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+              setLivingEvents(ev => [{ time: clock, text: lifeFx.livingText }, ...(ev || [])].slice(0, 16));
+              pushLog('system', `Life event — ${lifeFx.livingText}`);
+            }
+            const memWho = (mergedNpcs || []).find(n => n?.name)?.name
+              || (newConversation?.participants || [])[0]
+              || 'Someone in your life';
+            if (lifeFx.memory) {
+              newRelationshipMemories = recordRelationshipMemory(newRelationshipMemories, {
+                npcName: memWho,
+                kind: lifeFx.memory.kind || 'note',
+                note: lifeFx.memory.note || pendingHook.hook,
+                at: newTime.toISOString()
+              });
+            }
+            if (lifeFx.prompts?.length && !(newConversation?.active)) {
+              mergedPrompts = [...lifeFx.prompts, ...(mergedPrompts || [])].slice(0, 5);
+              setContextPrompts(mergedPrompts);
+            }
+          }
+
+          newRelationshipMemories = ingestNpcRapportMemories(
+            newRelationshipMemories,
+            questSettlementNpcs || currentState.npcs,
+            mergedNpcs,
+            newTime.toISOString()
+          );
+          const convSay = String(command).match(/^\[CONVERSATION\] Player says[^:]*: "([^"]+)"/);
+          if (convSay) {
+            const favorKind = detectFavorFromPlayerLine(convSay[1]);
+            const who = (newConversation?.participants || conversationRef.current?.participants || [])[0];
+            if (favorKind && who) {
+              newRelationshipMemories = recordRelationshipMemory(newRelationshipMemories, {
+                npcName: who,
+                kind: favorKind === 'help' ? 'favor' : 'refusal',
+                note: convSay[1].slice(0, 120),
+                at: newTime.toISOString()
+              });
+            }
+          }
+
           (gmResponse.consequences_add || []).forEach(c => {
             if (!c?.description) return;
             const delay = Math.max(5, Number(c.delay_minutes) || 60);
@@ -3013,6 +3144,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           setWorldItems(newWorld);
           setQuests(newQuests);
           setTrackedQuestId(newTracked);
+          setRelationshipMemories(newRelationshipMemories);
           setConversation(newConversation);
           if (newConversation?.active && !mergedPhone.activeCall?.with) {
             setActiveModal({ type: 'conversation' });
@@ -3039,7 +3171,8 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             location: newLoc, gameTime: newTime.toISOString(),
             contextPrompts: mergedPrompts,
             factions: newFactions, consequences: newConsequences, ambientFeed, caseFiles,
-            quests: newQuests, trackedQuestId: newTracked, worldItems: newWorld, conversation: newConversation
+            quests: newQuests, trackedQuestId: newTracked, worldItems: newWorld, conversation: newConversation,
+            relationshipMemories: newRelationshipMemories
           };
 
           // Keep this character's isolated DB in the entities map (never invent a new id mid-game).
@@ -6990,18 +7123,31 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
     }
 
     function QuestLogView({ quests, trackedQuestId, onTrack, onClose }) {
-      const [showCompleted, setShowCompleted] = useState(false);
+      const [showFinished, setShowFinished] = useState(true);
       const [selected, setSelected] = useState(null);
-      const list = (quests || []).filter(q => {
-        if (showCompleted) return true;
-        return q.status === 'active';
-      });
-      const byCat = {};
-      list.forEach(q => {
-        const c = q.category || 'other';
-        if (!byCat[c]) byCat[c] = [];
-        byCat[c].push(q);
-      });
+      const buckets = questsByStatus(quests || []);
+      const renderQuestRow = (q, meta) => (
+        <button
+          key={q.id}
+          onClick={() => setSelected(q)}
+          className={`w-full text-left bg-gray-900 p-3 rounded border ${meta.border} hover:border-blue-600`}
+        >
+          <div className="flex justify-between gap-2">
+            <span className={`text-sm font-bold ${q.status === 'completed' ? 'text-gray-400' : q.status === 'failed' ? 'text-red-300/90' : 'text-white'}`}>{q.title}</span>
+            {trackedQuestId === q.id && <span className="text-[9px] text-amber-400 font-bold shrink-0">TRACKED</span>}
+          </div>
+          <div className="text-[10px] text-gray-500 mt-0.5">Giver: {q.giver || 'Unknown'} · {q.status}</div>
+          {(q.stakes || q.rewards) && (
+            <div className="text-[10px] text-gray-600 mt-0.5 truncate">
+              {q.stakes ? `Stakes: ${q.stakes}` : ''}{q.stakes && q.rewards ? ' · ' : ''}{q.rewards ? `Reward: ${q.rewards}` : ''}
+            </div>
+          )}
+          <div className="text-[10px] text-gray-500 mt-0.5">
+            {(q.objectives || []).filter(o => !o.done).length} open / {(q.objectives || []).length} objectives
+            {q.deadlineAt && q.status === 'active' ? ' · deadline' : ''}
+          </div>
+        </button>
+      );
       if (selected) {
         const q = selected;
         const cat = QUEST_CATEGORIES[q.category] || QUEST_CATEGORIES.other;
@@ -7040,10 +7186,13 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 </div>
               ))}
             </div>
-            {q.rewards && <div className="text-[11px] text-amber-400/80 mb-4">Reward: {q.rewards}</div>}
+            {q.rewards && <div className="text-[11px] text-amber-400/80 mb-2">Reward: {q.rewards}</div>}
+            {q.rewardsApplied && <div className="text-[10px] text-green-400/80 mb-2">Rewards applied to your life.</div>}
+            {q.costsApplied && <div className="text-[10px] text-red-400/80 mb-2">Failure costs applied.</div>}
             <button
               onClick={() => onTrack && onTrack(trackedQuestId === q.id ? null : q.id)}
-              className={`w-full py-2.5 rounded font-bold text-sm border ${trackedQuestId === q.id ? 'bg-amber-900/40 border-amber-600 text-amber-300' : 'bg-gray-800 border-gray-700 text-gray-200'}`}
+              disabled={q.status !== 'active'}
+              className={`w-full py-2.5 rounded font-bold text-sm border ${trackedQuestId === q.id ? 'bg-amber-900/40 border-amber-600 text-amber-300' : 'bg-gray-800 border-gray-700 text-gray-200'} disabled:opacity-40`}
             >
               {trackedQuestId === q.id ? '✓ Tracking - Untrack' : 'Track this quest'}
             </button>
@@ -7053,43 +7202,31 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
       return (
         <div className="p-4 flex flex-col h-full min-h-0">
           <div className="flex items-center justify-between mb-3 shrink-0">
-            <div className="text-xs text-gray-500">{(quests || []).filter(q => q.status === 'active').length} active</div>
+            <div className="text-xs text-gray-500">
+              {buckets.active.length} active · {buckets.completed.length} done · {buckets.failed.length} failed
+            </div>
             <label className="text-[11px] text-gray-400 flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={showCompleted} onChange={e => setShowCompleted(e.target.checked)} className="accent-blue-500" />
+              <input type="checkbox" checked={showFinished} onChange={e => setShowFinished(e.target.checked)} className="accent-blue-500" />
               Show finished
             </label>
           </div>
           <div className="flex-1 overflow-y-auto space-y-4 custom-scrollbar">
-            {Object.keys(byCat).length === 0 && (
+            {buckets.active.length === 0 && (!showFinished || (buckets.completed.length === 0 && buckets.failed.length === 0)) && (
               <div className="text-center text-gray-600 py-10 text-sm space-y-3">
-                <div>No quests yet - jobs and favors will appear here.</div>
+                <div>No quests yet — talk to people, work, and live your life to pick up objectives.</div>
                 <button type="button" onClick={() => { onClose && onClose(); }} className="border border-amber-800 text-amber-200 px-3 py-2 text-xs">Close and look for work</button>
               </div>
             )}
-            {Object.entries(byCat).map(([cat, qs]) => {
-              const meta = QUEST_CATEGORIES[cat] || QUEST_CATEGORIES.other;
+            {[{ key: 'active', label: 'Active', qs: buckets.active }, ...(showFinished ? [
+              { key: 'completed', label: 'Completed', qs: buckets.completed },
+              { key: 'failed', label: 'Failed', qs: buckets.failed }
+            ] : [])].map(section => {
+              if (!section.qs.length) return null;
               return (
-                <div key={cat}>
-                  <div className={`text-[10px] font-bold uppercase tracking-widest mb-1.5 ${meta.color}`}>{meta.label}</div>
+                <div key={section.key}>
+                  <div className="text-[10px] font-bold uppercase tracking-widest mb-1.5 text-gray-400">{section.label}</div>
                   <div className="space-y-1.5">
-                    {qs.map(q => (
-                      <button
-                        key={q.id}
-                        onClick={() => setSelected(q)}
-                        className={`w-full text-left bg-gray-900 p-3 rounded border ${meta.border} hover:border-blue-600`}
-                      >
-                        <div className="flex justify-between gap-2">
-                          <span className={`text-sm font-bold ${q.status === 'completed' ? 'text-gray-500 line-through' : 'text-white'}`}>{q.title}</span>
-                          {trackedQuestId === q.id && <span className="text-[9px] text-amber-400 font-bold shrink-0">TRACKED</span>}
-                        </div>
-                        <div className="text-[10px] text-gray-500 mt-0.5 truncate">
-                          {q.giver}
-                          {q.status === 'failed' ? ' · failed' : ''}
-                          {q.status === 'active' ? ` · ${(q.objectives || []).filter(o => !o.done).length} open` : ''}
-                          {q.deadlineAt && q.status === 'active' ? ' · deadline' : ''}
-                        </div>
-                      </button>
-                    ))}
+                    {section.qs.map(q => renderQuestRow(q, QUEST_CATEGORIES[q.category] || QUEST_CATEGORIES.other))}
                   </div>
                 </div>
               );

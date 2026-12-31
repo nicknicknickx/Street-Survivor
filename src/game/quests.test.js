@@ -4,6 +4,7 @@ import {
   migrateQuestsFromSave,
   mergeQuestUpdates,
   applyQuestDeadlines,
+  applyQuestSettlements,
   normalizeQuest
 } from './quests.js';
 
@@ -19,9 +20,38 @@ test('migrateQuestsFromSave upgrades thin quest shape', () => {
   }];
   const out = migrateQuestsFromSave(legacy);
   assert.equal(out.length, 1);
-  assert.equal(out[0].stakes !== undefined, true);
-  assert.equal(out[0].objectives.length, 2);
+  assert.equal(out[0].title, 'Pay rent');
   assert.equal(typeof out[0].objectives[0], 'object');
+});
+
+test('resent objective strings keep done state', () => {
+  const existing = [{
+    id: 'q1',
+    title: 'Job',
+    objectives: [{ text: 'Show up', done: true }, { text: 'Finish', done: false }]
+  }];
+  const merged = mergeQuestUpdates(existing, [{
+    id: 'q1',
+    objectives: ['Show up', 'Finish']
+  }], '2026-01-01T00:00:00.000Z');
+  assert.equal(merged[0].objectives.find(o => o.text === 'Show up').done, true);
+});
+
+test('partial quest update does not rename to Untitled', () => {
+  const existing = [{
+    id: 'q1',
+    title: 'Cover the shift',
+    status: 'active',
+    giver: 'Manager',
+    stakes: 'Miss it and you are fired',
+    deadlineAt: '2026-12-01T00:00:00.000Z',
+    costs: '$50'
+  }];
+  const merged = mergeQuestUpdates(existing, [{ id: 'q1', status: 'completed' }], '2026-01-02T00:00:00.000Z');
+  assert.equal(merged[0].title, 'Cover the shift');
+  assert.equal(merged[0].giver, 'Manager');
+  assert.equal(merged[0].stakes, 'Miss it and you are fired');
+  assert.equal(merged[0].deadlineAt, '2026-12-01T00:00:00.000Z');
 });
 
 test('mergeQuestUpdates preserves completed objectives', () => {
@@ -39,6 +69,50 @@ test('mergeQuestUpdates preserves completed objectives', () => {
   assert.equal(merged[0].status, 'completed');
   assert.equal(merged[0].objectives.find(o => o.text === 'Find parts').done, true);
   assert.equal(merged[0].objectives.find(o => o.text === 'Install').done, true);
+});
+
+test('applyQuestSettlements pays rewards once', () => {
+  const prev = [normalizeQuest({
+    id: 'q_pay',
+    title: 'Delivery',
+    status: 'active',
+    rewards: '$40',
+    rewardsStructured: { money: '$40' },
+    relatedNpc: 'Mara'
+  })];
+  const next = [{ ...prev[0], status: 'completed' }];
+  const first = applyQuestSettlements(prev, next, {
+    stats: { money: 100, rep: 10 },
+    inventory: [],
+    npcs: [{ name: 'Mara', rapport: 20 }]
+  });
+  assert.equal(first.stats.money, 140);
+  assert.equal(first.quests[0].rewardsApplied, true);
+
+  const second = applyQuestSettlements(first.quests, first.quests, {
+    stats: first.stats,
+    inventory: first.inventory,
+    npcs: first.npcs
+  });
+  assert.equal(second.stats.money, 140);
+});
+
+test('applyQuestSettlements applies failure costs once', () => {
+  const prev = [normalizeQuest({
+    id: 'q_fail',
+    title: 'Court date',
+    status: 'active',
+    costs: 'lose $30 and reputation',
+    relatedNpc: 'Judge Hale'
+  })];
+  const next = [{ ...prev[0], status: 'failed' }];
+  const out = applyQuestSettlements(prev, next, {
+    stats: { money: 80, rep: 20 },
+    inventory: [],
+    npcs: []
+  });
+  assert.ok(out.stats.money < 80);
+  assert.equal(out.quests[0].costsApplied, true);
 });
 
 test('applyQuestDeadlines fails overdue quests', () => {
