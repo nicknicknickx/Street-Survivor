@@ -227,6 +227,51 @@ test('player quote after earlier NPC mention is not stolen', () => {
   assert.equal(line, null);
 });
 
+test('quoted dialogue does not decide pronoun speaker', () => {
+  const npcLine = synthesizeNpcReplyFromNarrative(
+    'Elias looked away. "Grant said he would wait," he said.',
+    participants,
+    grantLabels
+  );
+  assert.ok(npcLine);
+  assert.equal(npcLine.speaker, 'Elias Thorn');
+  const stolen = synthesizeNpcReplyFromNarrative(
+    'Grant stepped closer. "Elias said the path was gone," he said.',
+    participants,
+    grantLabels
+  );
+  assert.equal(stolen, null);
+});
+
+test('unclear pronoun speaker is not guessed as NPC', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative('The door opened for Grant. "I need answers," he said.', participants, grantLabels),
+    null
+  );
+  assert.equal(
+    synthesizeNpcReplyFromNarrative('Grant watched Elias frown. "I need answers," he said.', participants, grantLabels),
+    null
+  );
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Grant stepped closer. Then the room went quiet. "I need answers," he said.',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+});
+
+test('NPC lead-in address case still synthesizes', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Elias Thorn looked at Grant. "Grant, I was never there," he said.',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+});
+
 test('said fallback runs when quote is not clearly NPC speech', () => {
   const narr = 'Grant stared. "I already told you the truth," he said. Elias Thorn muttered, "Fine — your call."';
   const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);
