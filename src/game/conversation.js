@@ -492,9 +492,11 @@ function namedAttributionBeforePronoun(afterTag, nameLabels, npcTokens) {
 
 function quoteAttributedToForeignSpeaker(text, quoteIndex, quoteLen, nameLabels, npcTokens) {
   const { beforeClause, afterTag } = attributionRegionsForQuote(text, quoteIndex, quoteLen);
+  const afterKnown = dominantAttributionSide(afterTag, nameLabels, npcTokens, { clause: false });
+  if (afterKnown.side) return false;
+  if (/\b(he|she)\s+said\b/i.test(afterTag)) return false;
   const lead = leadInAttributionText(beforeClause);
   if (leadAttributesForeignSpeaker(lead, nameLabels, npcTokens)) return true;
-  if (/\b(he|she)\s+said\b/i.test(afterTag)) return false;
   const combined = `${afterTag} ${lead}`.trim();
   if (!combined) return false;
   const known = dominantAttributionSide(combined, nameLabels, npcTokens, { clause: true });

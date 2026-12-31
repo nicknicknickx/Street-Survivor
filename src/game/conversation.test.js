@@ -452,6 +452,17 @@ test('foreign while speaker plus pronoun tag does not credit scene NPC', () => {
   );
 });
 
+test('explicit after-quote tag wins over earlier foreign speech', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Mira said the door was locked. "Not tonight," Elias said.',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /Not tonight/i);
+});
+
 test('unquoted said narration is not synthesized as dialogue', () => {
   assert.equal(
     synthesizeNpcReplyFromNarrative(
