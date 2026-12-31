@@ -58,12 +58,16 @@ test('cleanup keeps real people with punctuation and drops only fake people', ()
   assert.equal(isFakePersonName('Bent Cigarette'), true);
   assert.equal(isFakePersonName("Ana-Maria Cole"), false);
   assert.equal(isFakePersonName("Sean O'Neil"), false);
+  assert.equal(isRealPersonName('Future Vegas'), false);
+  assert.equal(isRealPersonName('Dead Zones'), false);
   const kept = filterPersonNpcs([
-    { name: "Sean O'Neil", network: ['Bent Cigarette', "Ana-Maria Cole"] },
-    { name: 'Bent Cigarette' }
+    { name: "Sean O'Neil", network: ['Bent Cigarette', "Ana-Maria Cole", 'Future Vegas'] },
+    { name: 'Bent Cigarette' },
+    { name: 'Future Vegas' }
   ]);
   assert.deepEqual(kept.map(n => n.name), ["Sean O'Neil"]);
   assert.deepEqual(kept[0].network, ["Ana-Maria Cole"]);
+  assert.equal(kept.some(n => n.name === 'Future Vegas'), false);
   const phone = sanitizePhonePeople({
     contacts: ["Sean O'Neil", 'Bent Cigarette'],
     messages: { "Sean O'Neil": [{ text: 'hey' }], 'Bent Cigarette': [{ text: 'no' }] }

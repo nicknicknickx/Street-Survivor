@@ -119,20 +119,31 @@ export function isFakePersonName(name) {
   return isKnownNonPersonName(n) || looksLikeObjectPhrase(n);
 }
 
+export function looksLikePlaceName(name) {
+  const n = String(name || '').trim();
+  if (!n) return false;
+  const lower = n.toLowerCase();
+  const words = lower.split(/\s+/);
+  if (CITY_DISTRICTS.some(d => lower === d.toLowerCase() || lower.includes(d.toLowerCase()))) return true;
+  // First+last names stay people even when the surname is a place word ("Cassian Park").
+  if (words.length < 2 && PLACE_WORDS.test(n)) return true;
+  if (words.length >= 2 && PLACE_WORDS.test(words[0])) return true;
+  if (/^(gang|syndicate|handler|chatter|zones?|dead|future|vegas|sector|area|district|market|hub|port|row|grid)$/i.test(words[words.length - 1]) && words.length < 3) return true;
+  return false;
+}
+
+export function isNonPersonLabel(name) {
+  return isFakePersonName(name) || looksLikePlaceName(name);
+}
+
 export function isRealPersonName(name) {
   if (!name || typeof name !== 'string') return false;
   const n = name.trim();
   if (n.length < 2 || n.length > 40) return false;
-  if (isKnownNonPersonName(n) || looksLikeObjectPhrase(n)) return false;
+  if (isNonPersonLabel(n)) return false;
   if (!/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(n)) return false;
-  const lower = n.toLowerCase();
-  const words = lower.split(/\s+/);
-  if (CITY_DISTRICTS.some(d => lower === d.toLowerCase() || lower.includes(d.toLowerCase()))) return false;
+  const words = n.toLowerCase().split(/\s+/);
   if (/^(the|a|an|with|from|near|at|in|on|and|or|but|for|to|of)$/i.test(words[0])) return false;
-  // A first+last name is a person even when the surname matches a place word ("Cassian Park").
-  if (words.length < 2 && PLACE_WORDS.test(n)) return false;
-  if (words.length >= 2 && PLACE_WORDS.test(words[0])) return false;
-  if (/^(gang|syndicate|handler|chatter|zones?|dead|future|vegas|sector|area|district|market|hub|port|row|grid)$/i.test(words[words.length - 1]) && words.length < 3) return false;
   if (words.length === 1 && n.length < 4) return false;
   return true;
 }
@@ -161,9 +172,9 @@ export function extractNamesFromText(text, excludeNames = []) {
 }
 
 export function filterPersonNpcs(npcs) {
-  return (npcs || []).filter(n => n?.name && !isFakePersonName(n.name)).map(n => ({
+  return (npcs || []).filter(n => n?.name && !isNonPersonLabel(n.name)).map(n => ({
     ...n,
-    network: Array.isArray(n.network) ? n.network.filter(nm => !isFakePersonName(String(nm || ''))) : n.network
+    network: Array.isArray(n.network) ? n.network.filter(nm => !isNonPersonLabel(String(nm || ''))) : n.network
   }));
 }
 
@@ -177,7 +188,7 @@ export function isPersonContactName(name) {
   const n = String(name || '').trim();
   if (!n) return false;
   if (/^[\d\s\-()+.*#]+$/.test(n) && n.replace(/\D/g, '').length >= 2) return true;
-  return !isFakePersonName(n);
+  return !isNonPersonLabel(n);
 }
 
 function keepPhoneLabel(name) {
@@ -232,7 +243,7 @@ export function sanitizeEntitiesMap(entities, activeEntityId = null) {
   const next = {};
   Object.entries(source).forEach(([id, ent]) => {
     const name = entityPersonName(ent);
-    if (isNpcShell(id, ent) && name && isFakePersonName(name)) return;
+    if (isNpcShell(id, ent) && name && isNonPersonLabel(name)) return;
     next[id] = sanitizeEntityPeople(ent);
   });
   if (!Object.keys(next).length) {
@@ -244,7 +255,7 @@ export function sanitizeEntitiesMap(entities, activeEntityId = null) {
   if (!nextActive) {
     nextActive = Object.keys(next).find(id => {
       const name = entityPersonName(next[id]);
-      return name && !isFakePersonName(name);
+      return name && !isNonPersonLabel(name);
     }) || Object.keys(next)[0] || null;
   }
   return { entities: next, activeEntityId: nextActive };

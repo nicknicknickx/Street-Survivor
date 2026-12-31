@@ -27,7 +27,7 @@ import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
 import {
   isRealPersonName,
   isKnownNonPersonName,
-  isFakePersonName,
+  isNonPersonLabel,
   isPersonContactName,
   extractNamesFromText,
   filterPersonNpcs,
@@ -112,8 +112,7 @@ import {
         const norm = cleaned.toLowerCase();
         if (norm === playerNorm || norm === 'you' || norm === 'player' || norm === 'me') return;
         if (seen.has(norm)) return;
-        if (isKnownNonPersonName(cleaned)) return;
-        if (cleaned.includes(' ') && !isRealPersonName(cleaned)) return;
+        if (isNonPersonLabel(cleaned)) return;
         seen.add(norm);
         out.push(cleaned);
       });
@@ -1031,7 +1030,7 @@ import {
     function peopleAt(npcs, location) {
       return (npcs || []).filter(n => {
         if (!n?.name || n.deceased) return false;
-        if (isFakePersonName(n.name)) return false;
+        if (isNonPersonLabel(n.name)) return false;
         if (!samePlace(n.current_location, location)) return false;
         const asleep = /sleep/i.test(n.current_activity || '');
         if (asleep && !samePlace(location, n.home)) return false;
@@ -2700,7 +2699,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           });
           const yearNow = newTime instanceof Date ? newTime.getFullYear() : 2026;
           const mergedNpcs = Array.from(npcMap.values())
-            .filter(n => n && !isFakePersonName(n.name))
+            .filter(n => n && !isNonPersonLabel(n.name))
             .map(n => {
               const scheduled = applyNpcSchedule(n, newTime, yearNow, 0, gmResponse.location || location || '');
               return {
@@ -3711,7 +3710,7 @@ LINKS:
         const list = sanitizeConversationParticipants(
           Array.isArray(names) ? names : [names],
           charData?.firstName || 'You'
-        ).filter(name => isRealPersonName(name) || (!String(name).includes(' ') && !isKnownNonPersonName(name)));
+        ).filter(name => !isNonPersonLabel(name));
         if (!list.length) return;
         const focus = (npcs || []).find(n => String(n?.name || '').toLowerCase() === list[0].toLowerCase()) || {};
         const lifeBit = [
@@ -4062,7 +4061,7 @@ LINKS:
 
       // Switch into an NPC as a playable identity (creates shell if needed)
       const switchToNpc = (npc) => {
-        if (!npc?.name || !isRealPersonName(npc.name)) return;
+        if (!npc?.name || isNonPersonLabel(npc.name)) return;
         const nKey = npc.name.trim().toLowerCase();
         const liveNpc = (cityCastRef.current || liveRef.current.npcs || npcs || []).find(n => String(n?.name || '').trim().toLowerCase() === nKey) || npc;
         let next = { ...(entitiesRef.current || entities) };
@@ -4537,7 +4536,7 @@ LINKS:
               if (n?.name) castMap.set(String(n.name).toLowerCase(), n);
             });
             const who = `${ent?.charData?.firstName || ''} ${ent?.charData?.lastName || ''}`.trim();
-            if (who && !isFakePersonName(who)) {
+            if (who && !isNonPersonLabel(who)) {
               castMap.set(who.toLowerCase(), {
                 ...(castMap.get(who.toLowerCase()) || {}),
                 name: who,
@@ -6782,7 +6781,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             {tab === 'network' && (
               <div className="space-y-2">
                 {(() => {
-                  const people = orderByCloseness((npcs || []).filter(n => n && isRealPersonName(n.name)), lifeProfile);
+                  const people = orderByCloseness((npcs || []).filter(n => n && !isNonPersonLabel(n.name)), lifeProfile);
                   return (
                     <>
                       <div className="text-[10px] text-gray-500 mb-1">People in your world · {people.length}</div>
