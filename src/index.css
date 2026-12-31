@@ -932,3 +932,7 @@ button.ss-cash, button.ss-chip {
   }
   .ss-tools-menu { max-height: 46vh; }
 }
+
+@media (min-width: 861px) {
+  .ss-panel-profile { max-height: 100%; max-width: 40rem; }
+}

@@ -1,4 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { buildRandomLifeStart, personalizePhone } from './life/start.js';
+import { applyRoutine } from './life/routine.js';
+import { gmProfileContext, anchorStartResponse, syncProfile, orderByCloseness, lifeSuggestions, profileFor, relationOf, profileForNpc, addictionLabels } from './life/profile.js';
+import LifeProfilePanel from './life/LifeProfilePanel.jsx';
+import RandomLifeSetup from './life/RandomLifeSetup.jsx';
 
 
     
@@ -906,6 +911,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
     }
 
     function applyNpcSchedule(npc, when, year, minutes = 0, here = '') {
+      if (npc?.routine && when instanceof Date) return applyRoutine(npc, when);
       const person = ensureNpcBackstory({ ...(npc || {}) });
       if (!person.home || CITY_DISTRICTS.some(d => samePlace(d, person.home))) {
         person.home = eraHome(person.name, seedFromName(person.name));
@@ -937,6 +943,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
     }
 
     function liveNpcBrief(npc, when, year) {
+      if (npc?.routine) return `${npc.name} is ${String(npc.current_activity || 'going about their day').toLowerCase()} at ${npc.current_location}. Home is ${npc.home}.`;
       const n = ensureNpcBackstory(npc || {});
       const slot = scheduleSlot(n, when, year);
       const clock = when instanceof Date ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
@@ -2143,12 +2150,13 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             `ground=${JSON.stringify((liveRef.current.worldItems || worldItems || []).filter(w => !w.location || String(w.location).toLowerCase().includes(String(location || '').toLowerCase()) || String(location || '').toLowerCase().includes(String(w.location || '').toLowerCase())).map(w => w.name).slice(0, 6))}`,
             `quests=${JSON.stringify((quests || []).filter(q => q.status === 'active').slice(0, 3).map(q => ({ id: q.id, title: q.title })))}`,
             `conversation=${liveTalk ? JSON.stringify({ participants: liveTalk.participants, last: (liveTalk.lines || []).slice(-2) }) : 'none'}`,
-            `npcs=${JSON.stringify((currentState.npcs || []).slice(0, 8).map(n => ({
+            `npcs=${JSON.stringify(orderByCloseness(currentState.npcs || [], currentState.charData?.lifeProfile).slice(0, 8).map(n => ({
               name: n.name, loc: n.current_location, act: n.current_activity,
               role: n.role, rapport: n.rapport, home: n.home, workplace: n.workplace,
               drive: n.drive, personality: n.personality
             })))}`,
             `LIVING: Each named person has their own job, home, and hour-by-hour life. Keep npc_updates consistent with that life and the year.`,
+            gmProfileContext(currentState.charData),
             `ACTION: ${command}`,
             `Return JSON for this action only.`
           ].join('\n');
@@ -2369,6 +2377,8 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             chatHistory: liveRef.current.chatHistory ?? currentState.chatHistory
           };
 
+          gmResponse = anchorStartResponse(command, gmResponse, currentState.charData, currentState.npcs);
+
           // Apply updates
           pushLog('narrative', gmResponse.narrative);
           if (/^\[(PHONE|PHONE INTERFACE|RIDESHARE|CAMERA|PAYNET|SOCIALNET|ECHO|BROWSER|APP STORE|MAPS|VEHICLE|NOTES|DARKSCAN|NEURAL)/.test(command)) {
@@ -2389,7 +2399,9 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           // The city may update how the player looks or feels. It does not rename them mid-life.
           delete nameUpdate.firstName;
           delete nameUpdate.lastName;
-          const newCharData = { ...currentState.charData, ...nameUpdate };
+          delete nameUpdate.lifeProfile;
+          if (currentState.charData?.lifeProfile) delete nameUpdate.age;
+          let newCharData = { ...currentState.charData, ...nameUpdate };
           // Also accept live_bio at top level
           if (gmResponse.live_bio || gmResponse.liveBio) {
             newCharData.liveBio = gmResponse.live_bio || gmResponse.liveBio;
@@ -2825,14 +2837,15 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             const fromGm = (gmResponse.contextual_prompts || [])
               .map(p => String(p || '').trim().replace(/\s+/g, ' '))
               .filter(p => p && !isTruncated(p));
-            const defaults = [
+            const lifeDefaults = lifeSuggestions(newCharData, newLoc);
+            const defaults = lifeDefaults || [
               `Look around carefully at ${newLoc || location || 'your surroundings'} and note people, exits, and cameras`,
               `Check your phone for new messages, calls, and notifications`,
               `Wait quietly and observe what happens next without drawing attention`,
               `Search the immediate area for useful items or information`
             ];
             // Pull concrete actions from known NPCs
-            (mergedNpcs || []).slice(0, 2).forEach(n => {
+            (lifeDefaults ? [] : (mergedNpcs || []).slice(0, 2)).forEach(n => {
               if (!n?.name || n.deceased) return;
               defaults.push(`Call ${n.name} and ask what they know about the current situation`);
               defaults.push(`Send a careful text to ${n.name}`);
@@ -2893,6 +2906,8 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             if (nu.you_owe !== undefined) n.you_owe = nu.you_owe;
           });
 
+          newCharData = syncProfile(newCharData, { skills: mergedSkills, healthData: newHealth, stats: newStats, update: gmResponse.life_update, year: newTime.getFullYear() });
+          if (gmResponse.life_update?.addictions && newCharData.lifeProfile) newHealth.addictions = addictionLabels(newCharData.lifeProfile);
           setCharData(newCharData);
           setStats(newStats);
           setHealthData(newHealth);
@@ -3887,6 +3902,21 @@ LINKS:
         }
       };
 
+      const lifeNpcFields = (cd) => {
+        const p = cd?.lifeProfile;
+        if (!p) return {};
+        return { age: p.identity?.age, gender: p.identity?.gender, routine: p.routine, home: p.housing?.place, workplace: p.job?.workplace || p.routine?.leisure, likes: p.likes, dislikes: p.dislikes, personality: p.personality, backstory: p.summary, skills: p.skills };
+      };
+      const ensureSwitchProfile = (incoming, npc, fromChar) => {
+        const world = fromChar?.lifeProfile?.world;
+        if (!world || !npc || incoming.charData?.lifeProfile) return;
+        const lifeProfile = profileForNpc(npc, cityCastRef.current, world);
+        incoming.charData = { ...incoming.charData, age: lifeProfile.identity.age, occupation: npc.role, home: npc.home, lifeProfile };
+        incoming.healthData = { ...(incoming.healthData || INITIAL_HEALTH), addictions: addictionLabels(lifeProfile), conditions: lifeProfile.health.conditions };
+        incoming.skills = (lifeProfile.skills || []).map(enrichSkill);
+        incoming.stats = { ...(incoming.stats || INITIAL_STATS), money: lifeProfile.finances.cashOnHand };
+      };
+
       // ---- Switch to another character: save current DB, load theirs ----
       const switchEntity = useCallback((targetId) => {
         if (!targetId || targetId === activeEntityId) return;
@@ -3909,7 +3939,7 @@ LINKS:
             home: frozen.charData?.home || eraHome(outgoingName, seedFromName(outgoingName))
         }), frozen.gameTime ? new Date(frozen.gameTime) : gameTime, (gameTime instanceof Date ? gameTime.getFullYear() : 2026), 0);
         const castMap = new Map((cityCastRef.current || []).map(n => [String(n.name || '').toLowerCase(), n]));
-        if (outgoingName) castMap.set(outgoingName.toLowerCase(), { ...(castMap.get(outgoingName.toLowerCase()) || {}), ...liveOutgoing, name: outgoingName, current_location: frozen.location, current_activity: frozen.charData?.current_activity || liveOutgoing.current_activity });
+        if (outgoingName) castMap.set(outgoingName.toLowerCase(), { ...(castMap.get(outgoingName.toLowerCase()) || {}), ...liveOutgoing, ...lifeNpcFields(frozen.charData), name: outgoingName, current_location: frozen.location, current_activity: frozen.charData?.current_activity || liveOutgoing.current_activity });
         cityCastRef.current = Array.from(castMap.values());
         const incoming = deepClone(nextEntities[targetId]);
         const incomingName = entityDisplayName(incoming);
@@ -3930,6 +3960,7 @@ LINKS:
               : (incoming.charData?.liveBio || `${incomingName} is ${liveIn.current_activity || 'here'} at ${liveIn.current_location || incoming.location}.`)
           };
         }
+        ensureSwitchProfile(incoming, liveIn, frozen.charData);
         incoming.npcs = visibleCast(incomingName);
         incoming.conversation = null;
         incoming.inVehicle = incoming.inVehicle || null;
@@ -3974,7 +4005,8 @@ LINKS:
             current_location: outgoing.location,
             current_activity: outgoing.charData?.current_activity || 'Going about their day',
             mood: outgoing.charData?.mood,
-            home: outgoing.charData?.home || eraHome(outgoingName, seedFromName(outgoingName))
+            home: outgoing.charData?.home || eraHome(outgoingName, seedFromName(outgoingName)),
+            ...lifeNpcFields(outgoing.charData)
           }));
           cityCastRef.current = Array.from(castMap.values());
         }
@@ -4020,6 +4052,7 @@ LINKS:
           dislikes: liveNpc.dislikes || incoming.charData?.dislikes,
           backstory: liveNpc.backstory || incoming.charData?.backstory
         };
+        ensureSwitchProfile(incoming, liveNpc, outgoing?.charData);
         incoming.npcs = visibleCast(liveNpc.name);
         incoming.conversation = null;
         incoming.inVehicle = null;
@@ -4257,16 +4290,17 @@ LINKS:
           nextEntities[activeEntityId] = snapshotEntity(liveState());
         }
 
-        const startYear = Number(characterInfo.year || characterInfo.worldSettings?.year) || 2026;
+        const life = options.lifeStart;
+        const startYear = life ? life.profile.world.year : (Number(characterInfo.year || characterInfo.worldSettings?.year) || 2026);
         const whoName = `${characterInfo.firstName || ''} ${characterInfo.lastName || ''}`.trim();
-        const adaptedItems = adaptInventoryForYear(characterInfo.items || [], startYear, whoName);
+        const adaptedItems = life ? characterInfo.items : adaptInventoryForYear(characterInfo.items || [], startYear, whoName);
         const initialInv = adaptedItems.map(i => {
           const name = typeof i === 'string' ? i : (i.name || "Item");
           const type = classifyItem(name, typeof i === 'object' ? i.type : null);
           const item = tagItem({
             name,
             type,
-            desc: "Starting gear",
+            desc: (life && i.desc) || "Starting gear",
             linksTo: typeof i === 'object' ? i.linksTo : undefined,
             deviceOwner: (type === 'device' || isPhoneItemName(name) || isComputerItemName(name)) ? whoName : undefined
           });
@@ -4283,16 +4317,19 @@ LINKS:
           appearance: characterInfo.appearance,
           backstory: characterInfo.backstory || characterInfo.backgroundDetails
         });
-        const startPhone = phoneForPerson({
+        let startPhone = phoneForPerson({
           ...who,
           name: who.name,
           deviceName: phone?.name || eraHandsetName(startYear, seedFromName(whoName)) || 'Feature Phone',
           current_location: characterInfo.location
         }, startYear);
+        if (life) startPhone = personalizePhone(startPhone, life.profile, (n, i) => eraPhoneNumber(seedFromName(n + whoName), startYear, i + 2));
         if (phone) phone.devicePhoneData = deepClone(startPhone);
-        const startWhen = new Date(startYear, 9, 17, 8, 0, 0);
+        const startWhen = life ? life.when : new Date(startYear, 9, 17, 8, 0, 0);
         const startLoc = characterInfo.location || 'City Limits';
-        if (!cityCastRef.current.length || options.skipSnapshotCurrent) {
+        if (life) {
+          cityCastRef.current = deepClone(life.people);
+        } else if (!cityCastRef.current.length || options.skipSnapshotCurrent) {
           cityCastRef.current = seedCityCast(startYear, whoName, startLoc, startWhen);
         }
         const cast = cityCastRef.current;
@@ -4300,7 +4337,7 @@ LINKS:
           const nid = npcIdFor(n.name);
           if (!nextEntities[nid]) nextEntities[nid] = shellFromNpc(n, startYear, startWhen);
         });
-        const known = cast.slice(0, 3);
+        const known = life ? [] : cast.slice(0, 3);
         known.forEach((n, i) => {
           if (!(startPhone.contacts || []).includes(n.name)) startPhone.contacts = [...(startPhone.contacts || []), n.name];
           startPhone.contactBook = startPhone.contactBook || [];
@@ -4309,7 +4346,7 @@ LINKS:
           }
         });
         if (phone) phone.devicePhoneData = deepClone(startPhone);
-        const fresh = {
+        let fresh = {
           charData: {
             ...characterInfo,
             backstory: characterInfo.backstory || who.backstory,
@@ -4341,6 +4378,18 @@ LINKS:
           contextPrompts: eraContextPrompts(startYear)
         };
 
+        if (life) {
+          fresh = {
+            ...fresh,
+            charData: { ...life.charData },
+            stats: { ...INITIAL_STATS, ...life.stats },
+            healthData: life.healthData,
+            skills: life.skills.map(enrichSkill),
+            diary: life.diary,
+            gameTime: life.when.toISOString(),
+            contextPrompts: life.contextPrompts
+          };
+        }
         nextEntities[eid] = deepClone(fresh);
         entitiesRef.current = nextEntities;
         setEntities(nextEntities);
@@ -4351,7 +4400,9 @@ LINKS:
         }, 50);
         setTimeout(() => {
           const run = processCommandRef.current;
-          if (run) {
+          if (run && life) {
+            run(life.command, true);
+          } else if (run) {
             run(
               `Initialize Game. Year: ${characterInfo.year || characterInfo.worldSettings?.year || 'present'}. Location: ${characterInfo.location}. World lore: ${characterInfo.worldSettings?.worldLore || 'none'}. Local lore: ${characterInfo.worldSettings?.localLore || 'none'}. Character: ${characterInfo.firstName} ${characterInfo.lastName}. Background: ${characterInfo.backgroundDetails || characterInfo.backgroundId}. People already living nearby: ${(cityCastRef.current || []).slice(0, 6).map(n => `${n.name} (${n.role}, ${n.current_activity} at ${n.current_location})`).join('; ')}. Describe the opening scene in visceral detail consistent with the year and lore. Do not use technology from a later year. Keep those people in their own lives.`,
               true
@@ -4360,9 +4411,9 @@ LINKS:
         }, 450);
         applyEntityState(fresh, eid);
         setWorldYear(startYear);
-        setWorldSettings(characterInfo.worldSettings || window.__worldSettings || null);
+        setWorldSettings(life ? life.worldSettings : (characterInfo.worldSettings || window.__worldSettings || null));
         setAppState('playing');
-        saveGame({ ...fresh, activeEntityId: eid, entities: nextEntities }, saveId);
+        saveGame({ ...fresh, activeEntityId: eid, entities: nextEntities, ...(life ? { worldSettings: life.worldSettings } : {}) }, saveId);
       };
 
       const startNewGame = (characterInfo) => {
@@ -4495,29 +4546,18 @@ LINKS:
         reader.readAsText(file);
       };
 
-      const handleRandomDrop = () => {
-        const firsts = ["Alex", "Jordan", "Taylor", "Morgan", "Sam", "Casey", "Riley", "Quinn", "Avery", "Nina", "Marcus", "Priya", "Diego", "Elena", "Kai"];
-        const lasts = ["Smith", "Rodriguez", "Chen", "Patel", "Kim", "Nguyen", "Jackson", "Torres", "Brooks", "Okoye", "Walsh", "Hassan", "Park"];
-        // Weighted tiers: struggle 20 percent, middle 45 percent, comfortable 35 percent
-        const roll = Math.random();
-        const tier = roll < 0.20 ? 'struggle' : roll < 0.65 ? 'middle' : 'comfortable';
-        const pool = BACKGROUNDS.filter(b => b.tier === tier);
-        const bg = pool[Math.floor(Math.random() * pool.length)] || BACKGROUNDS[4];
-        // Money variance around background baseline (+/- 25 percent)
-        const money = Math.max(5, Math.round((bg.money || 50) * (0.75 + Math.random() * 0.5) * 100) / 100);
-        const year = 1988 + Math.floor(Math.random() * 18);
-        startNewGame({
-          firstName: firsts[Math.floor(Math.random() * firsts.length)],
-          lastName: lasts[Math.floor(Math.random() * lasts.length)],
-          dob: `${String(1 + Math.floor(Math.random() * 12)).padStart(2, '0')}/${String(1 + Math.floor(Math.random() * 28)).padStart(2, '0')}/${year}`,
-          ssn: `${Math.floor(Math.random()*900)+100}-${Math.floor(Math.random()*90)+10}-${Math.floor(Math.random()*9000)+1000}`,
-          backgroundId: bg.id,
-          backgroundDetails: bg.desc,
-          money,
-          items: adaptInventoryForYear([...(bg.items || ['Android Phone', 'Wallet'])], new Date().getFullYear(), 'dropin'),
-          year: new Date().getFullYear(),
-          location: ['City Limits', 'Midtown Strip', 'Transit Hub', 'Lower East', 'Warehouse District'][Math.floor(Math.random() * 5)]
-        });
+      const handleRandomLife = ({ year, location: place }) => {
+        const lifeStart = buildRandomLifeStart({ year, location: place });
+        const who = `${lifeStart.charData.firstName} ${lifeStart.charData.lastName}`;
+        const handset = year >= 1870 ? eraHandsetName(year, seedFromName(who)) : null;
+        const items = [...(handset ? [{ name: handset, type: 'device', desc: `${lifeStart.charData.firstName}'s ${handset}.` }] : []), ...lifeStart.items];
+        const saveId = `save_${Date.now()}`;
+        setActiveSaveId(saveId);
+        setEntities({});
+        entitiesRef.current = {};
+        setActiveEntityId(null);
+        cityCastRef.current = [];
+        addNewEntity({ ...lifeStart.charData, items }, { saveId, baseEntities: {}, skipSnapshotCurrent: true, lifeStart });
       };
 
       // ========== UI BRANCHES ==========
@@ -4537,7 +4577,7 @@ LINKS:
               cityCastRef.current = [];
               setAppState('create');
             }}
-            onRandom={() => { if (apiReady) handleRandomDrop(); }}
+            onRandom={() => { if (apiReady) setAppState('random'); }}
             onImport={handleImport}
             apiKeyPresent={!!apiKey || keyRev < 0}
             apiReady={apiReady}
@@ -4546,6 +4586,9 @@ LINKS:
             storagePersistent={safeStorage.isPersistent()}
           />
         );
+      }
+      if (appState === 'random') {
+        return <RandomLifeSetup onStart={handleRandomLife} onCancel={() => setAppState('menu')} />;
       }
       if (appState === 'create') {
         return (
@@ -4783,7 +4826,7 @@ LINKS:
             {/* Modals */}
             {activeModal && (
               <div className="ss-modal absolute inset-0 bg-black/90 z-40 flex items-center justify-center p-2 backdrop-blur-sm" onClick={() => setActiveModal(null)}>
-                <div className={`bg-[#111827] border border-[#374151] w-full max-w-lg max-h-[90vh] rounded-lg overflow-hidden shadow-2xl flex flex-col ${activeModal.type === 'device' ? 'ss-panel-device' : ''}`} onClick={e => e.stopPropagation()}>
+                <div className={`bg-[#111827] border border-[#374151] w-full max-w-lg max-h-[90vh] rounded-lg overflow-hidden shadow-2xl flex flex-col ${activeModal.type === 'device' ? 'ss-panel-device' : activeModal.type === 'status' ? 'ss-panel-profile' : ''}`} onClick={e => e.stopPropagation()}>
                   {activeModal.type !== 'device' && <div className="border-b border-[#374151] p-3 flex justify-between items-center bg-[#111827] shrink-0">
                     <h2 className="font-bold text-white uppercase tracking-wider text-sm">
                       {activeModal.type === 'status' && 'Life Profile'}
@@ -5655,7 +5698,7 @@ Then narrate where the player is now and what the world looks like in ${newYear}
             <p className="ss-tag">Live a whole life. Every person, job, relationship, and consequence unfolds in a world that keeps moving around you.</p>
             <div className="ss-actions">
               <button className="ss-btn" disabled={blocked} onClick={onNew}>New life <small>{blocked ? 'Save a Groq key first' : 'Build a world, then a person'}</small></button>
-              <button className="ss-btn" disabled={blocked} onClick={onRandom}>Drop in <small>{blocked ? 'Save a Groq key first' : 'Step into a randomly chosen life'}</small></button>
+              <button className="ss-btn" disabled={blocked} onClick={onRandom}>Random life <small>{blocked ? 'Save a Groq key first' : 'Step into someone\'s life, right where it is'}</small></button>
               <button className="ss-btn ss-btn-ghost" disabled={blocked} onClick={() => document.getElementById('ss-import')?.click()}>Load a backup <small>JSON save from Lxfe</small></button>
               <input id="ss-import" type="file" onChange={onImport} accept=".json" className="hidden" />
             </div>
@@ -6319,7 +6362,8 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
     }
 
     function ProfileView({ charData, stats, healthData, npcs, skills, diary, location, gameTime, onCallNpc, onTextNpc, onSwitchNpc, onTalkNpc, onBorrowDevice, onGoNpc, onLookPlace, onLookSelf, initialNpc }) {
-      const [tab, setTab] = useState(initialNpc ? 'network' : 'status');
+      const [tab, setTab] = useState(initialNpc ? 'network' : (charData?.lifeProfile ? 'life' : 'status'));
+      const lifeProfile = profileFor(charData, { skills, healthData, stats });
       const [selectedNpcName, setSelectedNpcName] = useState(initialNpc || null);
       const [selectedSkill, setSelectedSkill] = useState(null);
 
@@ -6400,6 +6444,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
               <div className="min-w-0 flex-1">
                 <div className={`text-lg font-bold ${n.deceased ? 'text-red-400 line-through' : 'text-white'}`}>{n.name}</div>
                 <div className="text-[10px] text-gray-500">{n.role || 'Contact'} {n.age ? `· age ${n.age}` : ''}</div>
+                {relationOf(lifeProfile, n.name) && <div className="text-[10px] text-amber-300 capitalize">Your {relationOf(lifeProfile, n.name).relation}</div>}
                 <div className="text-[10px] text-gray-400 mt-0.5">{n.appearance || n.style || 'Appearance unknown'}</div>
                 <div className="text-[10px] text-amber-200/80 mt-0.5">Wearing {n.clothing || n.wearing || 'unknown'}</div>
                 <div className="text-[9px] text-cyan-500 mt-1">LIVE · {n.current_location || 'somewhere'} · {n.current_activity || 'idle'}</div>
@@ -6526,8 +6571,8 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             <div className="min-w-0 flex-1">
               <div className="text-xl font-bold text-white uppercase">{playerName}</div>
               <div className="text-gray-500 text-xs">DOB: {charData?.dob || '-'} · SSN: {charData?.ssn || '-'}</div>
-              <button type="button" className="text-[10px] text-cyan-400 mt-0.5 text-left" onClick={() => onLookPlace && onLookPlace()}>📍 {location || 'Unknown'}</button>
-              <button type="button" className="text-[10px] text-gray-400 text-left" onClick={() => onLookSelf && onLookSelf()}>Activity: {charData?.current_activity || 'Active in scene'} · Mood: {charData?.mood || healthData?.mental_status || 'Steady'}</button>
+              <button type="button" className="block text-[10px] text-cyan-400 mt-0.5 text-left" onClick={() => onLookPlace && onLookPlace()}>📍 {location || 'Unknown'}</button>
+              <button type="button" className="block mt-0.5 text-[10px] text-gray-400 text-left" onClick={() => onLookSelf && onLookSelf()}>Activity: {charData?.current_activity || 'Active in scene'} · Mood: {charData?.mood || healthData?.mental_status || 'Steady'}</button>
               <div className="text-green-400 font-bold mt-1">FUNDS: ${Number(stats?.money || 0).toFixed(2)}</div>
               <div className="flex gap-3 mt-1 text-xs">
                 <span className="text-orange-500">HEAT {stats?.heat || 0}</span>
@@ -6537,7 +6582,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             </div>
           </div>
           <div className="flex border-b border-gray-800 bg-[#0f1115]">
-            {['status', 'skills', 'network', 'diary'].map(t => (
+            {['life', 'status', 'skills', 'network', 'diary'].map(t => (
               <button key={t} onClick={() => setTab(t)}
                 className={`flex-1 py-2.5 text-xs font-bold tracking-widest uppercase ${tab === t ? 'text-blue-400 border-b-2 border-blue-500' : 'text-gray-500'}`}>
                 {t}
@@ -6545,6 +6590,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             ))}
           </div>
           <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
+            {tab === 'life' && <LifeProfilePanel profile={lifeProfile} npcs={npcs} onOpenPerson={setSelectedNpcName} />}
             {tab === 'status' && (
               <div className="space-y-3">
                 <div className="bg-gray-900 p-3 rounded border border-gray-800 text-xs space-y-2">
@@ -6622,7 +6668,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             {tab === 'network' && (
               <div className="space-y-2">
                 {(() => {
-                  const people = (npcs || []).filter(n => n && isRealPersonName(n.name));
+                  const people = orderByCloseness((npcs || []).filter(n => n && isRealPersonName(n.name)), lifeProfile);
                   return (
                     <>
                       <div className="text-[10px] text-gray-500 mb-1">People in your world · {people.length}</div>
