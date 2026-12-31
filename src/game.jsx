@@ -24,6 +24,17 @@ import {
 } from './game/conversation.js';
 import { mergeQuestUpdates, migrateQuestsFromSave, questSummaryForGm, applyQuestDeadlines } from './game/quests.js';
 import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
+import {
+  isRealPersonName,
+  isKnownNonPersonName,
+  isNonPersonLabel,
+  isPersonContactName,
+  extractNamesFromText,
+  filterPersonNpcs,
+  sanitizePhonePeople,
+  sanitizeEntitiesMap,
+  sanitizeEntityPeople
+} from './game/names.js';
 
 
     
@@ -101,6 +112,7 @@ import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
         const norm = cleaned.toLowerCase();
         if (norm === playerNorm || norm === 'you' || norm === 'player' || norm === 'me') return;
         if (seen.has(norm)) return;
+        if (isNonPersonLabel(cleaned)) return;
         seen.add(norm);
         out.push(cleaned);
       });
@@ -395,46 +407,6 @@ import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
       usedNames.add(lower);
       return name.trim();
     };
-    const isRealPersonName = (name) => {
-      if (!name || typeof name !== 'string') return false;
-      const n = name.trim();
-      if (n.length < 2 || n.length > 40) return false;
-      if (!/^[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*$/.test(n)) return false;
-      const lower = n.toLowerCase();
-      const words = lower.split(/\s+/);
-      if (CITY_DISTRICTS.some(d => lower === d.toLowerCase() || lower.includes(d.toLowerCase()))) return false;
-      if (/^(the|a|an|with|from|near|at|in|on|and|or|but|for|to|of)$/i.test(words[0])) return false;
-      const placeWords = /\b(district|limits|row|dock|grid|market|hub|port|alley|street|ave|blvd|warehouse|canal|midtown|upper|lower|old|vegas|zone|zones|sector|catwalk|catwalks|ironmarket|bazaar|transit|east|west|north|south|downtown|uptown|outskirts|block|blocks|plaza|square|park|bridge|terminal|chatter|feed|scanner|network|area|areas|city|cities|town|village|future|past|present)\b/i;
-      // A first+last name is a person even when the surname matches a place word ("Cassian Park").
-      if (words.length < 2 && placeWords.test(n)) return false;
-      if (words.length >= 2 && placeWords.test(words[0])) return false;
-      if (/^(gang|syndicate|handler|chatter|zones?|dead|future|vegas|sector|area|district|market|hub|port|row|grid)$/i.test(words[words.length - 1]) && words.length < 3) return false;
-      if (words.length === 1 && n.length < 4) return false;
-      return true;
-    };
-    const extractNamesFromText = (text, excludeNames = []) => {
-      if (!text) return [];
-      const exclude = new Set(excludeNames.map(n => String(n).toLowerCase()));
-      const found = new Set();
-      // "Name Name" patterns and "a man named X"
-      const patterns = [
-        /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b/g,
-        /(?:named|called|meet|meets|met|with|to)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/g
-      ];
-      patterns.forEach(re => {
-        let m;
-        const r = new RegExp(re.source, re.flags);
-        while ((m = r.exec(text)) !== null) {
-          const name = m[1].trim();
-          if (name.length < 3 || name.length > 40) continue;
-          if (/^(The|A|An|You|Your|Player|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Street|City|Police|Officer)$/i.test(name.split(' ')[0])) continue;
-          if (exclude.has(name.toLowerCase())) continue;
-          found.add(name);
-        }
-      });
-      return Array.from(found).slice(0, 8);
-    };
-
     // Safe storage: localStorage may be blocked (file://, iframe, private mode)
     // Fall back to in-memory so the game never crashes on save/load
     const _memStore = {};
@@ -1058,6 +1030,7 @@ import { pickLifeEventHook, filterActionPrompts } from './game/events.js';
     function peopleAt(npcs, location) {
       return (npcs || []).filter(n => {
         if (!n?.name || n.deceased) return false;
+        if (isNonPersonLabel(n.name)) return false;
         if (!samePlace(n.current_location, location)) return false;
         const asleep = /sleep/i.test(n.current_activity || '');
         if (asleep && !samePlace(location, n.home)) return false;
@@ -1785,7 +1758,7 @@ PHONE:
 - You may also have someone text or call the player unprompted. Incoming texts use sender "them". Incoming calls use new_calls.
 - Unique NPC names ONLY. Never reuse a name. Never use "Jax" or any name already in the world.
 - Pick from a wide variety of first and last names. Each new person gets a completely original full name.
-- npc_updates are PEOPLE ONLY. Never put locations, districts, zones, sectors, or place names (e.g. Future Vegas, Dead Zones, Canal Row) in npc_updates.
+- npc_updates are PEOPLE ONLY. Never put locations, districts, zones, sectors, place names, loot, inventory items, world items, or businesses (e.g. Future Vegas, Dead Zones, Canal Row, Bent Cigarette, Neon Spoon) in npc_updates. Objects are not people.
 - When a new named person appears, include: name, appearance (the visible body and face right now), clothing (or naked / towel / hair up / hair down if that is the state), personality, likes, dislikes, role, and a short backstory.
 - If their look changes (shower, injury, black eye, hair, clothes), update appearance and clothing so the portrait matches what is visible now.
 - Each identity has their own phone. Texts, calls, apps, and cash belong to the person currently being played. Never copy another identity's messages or injuries onto this phone.
@@ -1949,6 +1922,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         };
         const civicWorld = worldFromState({ gameTime: t.gameTime, worldSettings: t.worldSettings || worldSettingsRef.current, charData: t.charData, location: t.location });
         const liveChar = enrichChar(t.charData || {}, civicWorld);
+        const cleanPhone = sanitizePhonePeople(nextPhone);
         setCharData(liveChar);
         setStats({ ...INITIAL_STATS, ...(t.stats || {}) });
         setHealthData(t.healthData || INITIAL_HEALTH);
@@ -1956,16 +1930,16 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         setEquippedDevice(t.equippedDevice || null);
         setInVehicle(t.inVehicle || null);
         const selfName = `${t.charData?.firstName || ''} ${t.charData?.lastName || ''}`.trim().toLowerCase();
-        const sourceCast = (cityCastRef.current && cityCastRef.current.length)
+        const sourceCast = filterPersonNpcs((cityCastRef.current && cityCastRef.current.length)
           ? cityCastRef.current
-          : (Array.isArray(t.npcs) ? t.npcs : []);
+          : (Array.isArray(t.npcs) ? t.npcs : []));
         if (!cityCastRef.current.length && sourceCast.length) cityCastRef.current = sourceCast;
         const visiblePeople = enrichCast(sourceCast.filter(n => n?.name && String(n.name).trim().toLowerCase() !== selfName), civicWorld);
-        cityCastRef.current = enrichCast(sourceCast, civicWorld);
+        cityCastRef.current = enrichCast(filterPersonNpcs(sourceCast), civicWorld);
         setNpcs(visiblePeople);
         if (t.gameTime) setWorldYear(new Date(t.gameTime).getFullYear());
         setToolsOpen(false);
-        setPhoneData(nextPhone);
+        setPhoneData(cleanPhone);
         setSkills(Array.isArray(t.skills) ? t.skills : []);
         setDiary(Array.isArray(t.diary) ? t.diary : []);
         setChatHistory(Array.isArray(t.chatHistory) ? t.chatHistory : []);
@@ -2001,7 +1975,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           equippedDevice: t.equippedDevice || null,
           inVehicle: t.inVehicle || null,
           npcs: visiblePeople,
-          phoneData: nextPhone,
+          phoneData: cleanPhone,
           skills: Array.isArray(t.skills) ? t.skills : [],
           diary: Array.isArray(t.diary) ? t.diary : [],
           chatHistory: Array.isArray(t.chatHistory) ? t.chatHistory : [],
@@ -2638,7 +2612,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
 
           // Anti-dupe NPCs - preserve & enrich live tracking fields
           const npcMap = new Map();
-          (currentState.npcs || []).forEach(n => n && n.name && npcMap.set(n.name.trim().toLowerCase(), n));
+          filterPersonNpcs(currentState.npcs || []).forEach(n => n && n.name && npcMap.set(n.name.trim().toLowerCase(), n));
           const upsertNpc = (newNpc) => {
             if (!newNpc?.name) return;
             if (!isRealPersonName(String(newNpc.name))) return;
@@ -2687,7 +2661,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           (gmResponse.npc_updates || []).forEach(upsertNpc);
           // Recover NPCs the GM named in narrative / texts but forgot in npc_updates
           const playerName = `${currentState.charData?.firstName || ''} ${currentState.charData?.lastName || ''}`.trim();
-          const narrativeNames = extractNamesFromText(gmResponse.narrative || '', [playerName]).filter(isRealPersonName);
+          const narrativeNames = extractNamesFromText(gmResponse.narrative || '', [playerName]);
           narrativeNames.forEach(name => {
             const key = name.toLowerCase();
             if (!npcMap.has(key)) {
@@ -2725,7 +2699,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           });
           const yearNow = newTime instanceof Date ? newTime.getFullYear() : 2026;
           const mergedNpcs = Array.from(npcMap.values())
-            .filter(n => n && isRealPersonName(n.name))
+            .filter(n => n && !isNonPersonLabel(n.name))
             .map(n => {
               const scheduled = applyNpcSchedule(n, newTime, yearNow, 0, gmResponse.location || location || '');
               return {
@@ -2752,6 +2726,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             const name = String(contact || '').trim();
             const body = String(text || '').trim();
             if (!name || !body) return false;
+            if (!isPersonContactName(name)) return false;
             contactSet.add(name);
             if (!mergedPhone.messages[name]) mergedPhone.messages[name] = [];
             const who = sender === 'me' ? 'me' : 'them';
@@ -2773,7 +2748,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             (gmResponse.phone_updates.new_calls || []).forEach(call => {
               const caller = String(call?.caller || '').trim();
               const summary = String(call?.summary || call?.text || '').trim();
-              if (!caller) return;
+              if (!caller || !isPersonContactName(caller)) return;
               contactSet.add(caller);
               const continuing = activeName && (caller.toLowerCase() === activeName || activeName.startsWith(caller.toLowerCase()));
               const dup = mergedPhone.callLogs.some(c => c.caller === caller && c.summary === summary);
@@ -3000,12 +2975,13 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
 
           newCharData = syncProfile(newCharData, { skills: mergedSkills, healthData: newHealth, stats: newStats, update: gmResponse.life_update, year: newTime.getFullYear() });
           if (gmResponse.life_update?.addictions && newCharData.lifeProfile) newHealth.addictions = addictionLabels(newCharData.lifeProfile);
+          const cleanMergedPhone = sanitizePhonePeople(mergedPhone);
           setCharData(newCharData);
           setStats(newStats);
           setHealthData(newHealth);
           setInventory(newInv);
           setNpcs(mergedNpcs);
-          setPhoneData(mergedPhone);
+          setPhoneData(cleanMergedPhone);
           setSkills(mergedSkills);
           setDiary(mergedDiary);
           setFactions(newFactions);
@@ -3019,7 +2995,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           } else if (keepModalOpen && conversation?.active && !newConversation && !mergedPhone.activeCall?.with) {
             // conversation ended by GM
             setActiveModal(null);
-          } else if (mergedPhone.activeCall?.with && keepModalOpen) {
+          } else if (cleanMergedPhone.activeCall?.with && keepModalOpen) {
             setActiveModal({ type: 'device', tab: 'phone' });
           }
 
@@ -3034,7 +3010,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             charData: newCharData, stats: newStats, healthData: newHealth, inventory: newInv,
             equippedDevice: liveRef.current.equippedDevice ?? equippedDevice,
             inVehicle: liveRef.current.inVehicle ?? inVehicle,
-            npcs: mergedNpcs, phoneData: mergedPhone, skills: mergedSkills,
+            npcs: mergedNpcs, phoneData: cleanMergedPhone, skills: mergedSkills,
             diary: mergedDiary, chatHistory: newHistory, logs: liveRef.current.logs || logs,
             location: newLoc, gameTime: newTime.toISOString(),
             contextPrompts: mergedPrompts,
@@ -3150,8 +3126,10 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               contextPrompts: eraContextPrompts(newTime.getFullYear())
             });
           });
-          entitiesRef.current = nextEntities;
-          setEntities(nextEntities);
+          const cleanedEntities = sanitizeEntitiesMap(nextEntities, eid);
+          const savedEntities = cleanedEntities.entities;
+          entitiesRef.current = savedEntities;
+          setEntities(savedEntities);
           liveRef.current = {
             ...liveRef.current,
             charData: newCharData,
@@ -3159,7 +3137,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             healthData: newHealth,
             inventory: newInv,
             npcs: mergedNpcs,
-            phoneData: mergedPhone,
+            phoneData: cleanMergedPhone,
             skills: mergedSkills,
             diary: mergedDiary,
             chatHistory: newHistory,
@@ -3171,7 +3149,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             location: newLoc,
             gameTime: newTime
           };
-          saveGame({ ...payloadSave, activeEntityId: eid, entities: nextEntities });
+          saveGame({ ...payloadSave, activeEntityId: cleanedEntities.activeEntityId || eid, entities: savedEntities });
 
           processingRef.current = false;
           setIsProcessing(false);
@@ -3432,11 +3410,11 @@ LINKS:
 
         // 1) NPC schedules / moods keep moving. Record the activity after the schedule lands.
         const year = nowDate instanceof Date ? nowDate.getFullYear() : 2026;
-        const source = (cityCastRef.current && cityCastRef.current.length) ? cityCastRef.current : (liveRef.current.npcs || []);
+        const source = filterPersonNpcs((cityCastRef.current && cityCastRef.current.length) ? cityCastRef.current : (liveRef.current.npcs || []));
         const next = advanceNpcSchedules(source, mins, nowDate);
         const self = `${liveRef.current.charData?.firstName || ''} ${liveRef.current.charData?.lastName || ''}`.trim().toLowerCase();
-        const visible = next.filter(n => String(n?.name || '').trim().toLowerCase() !== self);
-        cityCastRef.current = next;
+        const visible = filterPersonNpcs(next).filter(n => String(n?.name || '').trim().toLowerCase() !== self);
+        cityCastRef.current = filterPersonNpcs(next);
         liveRef.current = { ...liveRef.current, npcs: visible };
         setNpcs(visible);
         const mover = visible.find(n => n && !n.deceased && n.current_activity);
@@ -3732,7 +3710,7 @@ LINKS:
         const list = sanitizeConversationParticipants(
           Array.isArray(names) ? names : [names],
           charData?.firstName || 'You'
-        );
+        ).filter(name => !isNonPersonLabel(name));
         if (!list.length) return;
         const focus = (npcs || []).find(n => String(n?.name || '').toLowerCase() === list[0].toLowerCase()) || {};
         const lifeBit = [
@@ -4083,7 +4061,7 @@ LINKS:
 
       // Switch into an NPC as a playable identity (creates shell if needed)
       const switchToNpc = (npc) => {
-        if (!npc?.name) return;
+        if (!npc?.name || isNonPersonLabel(npc.name)) return;
         const nKey = npc.name.trim().toLowerCase();
         const liveNpc = (cityCastRef.current || liveRef.current.npcs || npcs || []).find(n => String(n?.name || '').trim().toLowerCase() === nKey) || npc;
         let next = { ...(entitiesRef.current || entities) };
@@ -4378,7 +4356,7 @@ LINKS:
 
       const visibleCast = (selfName) => {
         const self = String(selfName || '').trim().toLowerCase();
-        return (cityCastRef.current || []).filter(n => n?.name && String(n.name).trim().toLowerCase() !== self);
+        return filterPersonNpcs(cityCastRef.current || []).filter(n => String(n.name).trim().toLowerCase() !== self);
       };
 
       // ---- Add a brand-new character alongside existing ones (same save slot) ----
@@ -4545,19 +4523,20 @@ LINKS:
         setActiveSaveId(save.id);
         // Prefer multi-entity map if present
         if (save.entities && typeof save.entities === 'object' && Object.keys(save.entities).length > 0) {
-          const ents = deepClone(save.entities);
+          const cleaned = sanitizeEntitiesMap(deepClone(save.entities), save.activeEntityId);
+          const ents = cleaned.entities;
           setEntities(ents);
-          const eid = save.activeEntityId && ents[save.activeEntityId]
-            ? save.activeEntityId
+          const eid = cleaned.activeEntityId && ents[cleaned.activeEntityId]
+            ? cleaned.activeEntityId
             : Object.keys(ents)[0];
           setActiveEntityId(eid);
           const castMap = new Map();
           Object.values(ents).forEach(ent => {
-            (ent?.npcs || []).forEach(n => {
+            filterPersonNpcs(ent?.npcs).forEach(n => {
               if (n?.name) castMap.set(String(n.name).toLowerCase(), n);
             });
             const who = `${ent?.charData?.firstName || ''} ${ent?.charData?.lastName || ''}`.trim();
-            if (who) {
+            if (who && !isNonPersonLabel(who)) {
               castMap.set(who.toLowerCase(), {
                 ...(castMap.get(who.toLowerCase()) || {}),
                 name: who,
@@ -4572,18 +4551,18 @@ LINKS:
             }
           });
           const loadWorld = worldFromState({ gameTime: ents[eid]?.gameTime, worldSettings: save.worldSettings, charData: ents[eid]?.charData, location: ents[eid]?.location });
-          cityCastRef.current = enrichCast(Array.from(castMap.values()), loadWorld);
+          cityCastRef.current = enrichCast(filterPersonNpcs(Array.from(castMap.values())), loadWorld);
           applyEntityState(ents[eid], eid);
           const loadedTime = ents[eid]?.gameTime ? new Date(ents[eid].gameTime) : null;
           if (loadedTime) setWorldYear(loadedTime.getFullYear());
         } else {
           // Legacy single-character save → wrap as one entity
           const eid = `ent_${save.id || Date.now()}`;
-          const snap = snapshotEntity(save);
+          const snap = sanitizeEntityPeople(snapshotEntity(save));
           setEntities({ [eid]: snap });
           setActiveEntityId(eid);
           const loadWorld = worldFromState({ gameTime: snap.gameTime, worldSettings: save.worldSettings, charData: snap.charData, location: snap.location });
-          cityCastRef.current = enrichCast(Array.isArray(snap.npcs) ? snap.npcs : [], loadWorld);
+          cityCastRef.current = enrichCast(filterPersonNpcs(Array.isArray(snap.npcs) ? snap.npcs : []), loadWorld);
           applyEntityState(snap, eid);
           if (snap.gameTime) setWorldYear(new Date(snap.gameTime).getFullYear());
         }
@@ -4993,10 +4972,12 @@ LINKS:
                         gameTime={gameTime}
                         institutions={civicFor(worldFromState({ gameTime, worldSettings, charData, location }), worldSettings?.institutions)}
                         onCallNpc={(name) => {
+                          if (!isPersonContactName(name)) return;
                           setActiveModal(null);
                           processCommand(`[PHONE] Player calls ${name}`, false);
                         }}
                         onTextNpc={(name) => {
+                          if (!isPersonContactName(name)) return;
                           setActiveModal({ type: 'device', tab: 'phone' });
                           processCommand(`[PHONE INTERFACE] Player opens messages to contact ${name}`, true, true);
                         }}
@@ -6800,7 +6781,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             {tab === 'network' && (
               <div className="space-y-2">
                 {(() => {
-                  const people = orderByCloseness((npcs || []).filter(n => n && isRealPersonName(n.name)), lifeProfile);
+                  const people = orderByCloseness((npcs || []).filter(n => n && !isNonPersonLabel(n.name)), lifeProfile);
                   return (
                     <>
                       <div className="text-[10px] text-gray-500 mb-1">People in your world · {people.length}</div>
