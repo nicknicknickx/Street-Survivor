@@ -36,6 +36,8 @@ import {
   hookRequiresPlayerChoice,
   presentLifeEventHook,
   playerChoseLifeEventPrompt,
+  matchLifeEventPromptChoice,
+  normalizeStagedLifeEvent,
   resolveLifeEventMemoryNpc
 } from './game/events.js';
 import {
@@ -530,6 +532,7 @@ import {
       worldItems: state.worldItems || [],
       conversation: state.conversation || null,
       relationshipMemories: migrateRelationshipMemories(state.relationshipMemories),
+      stagedLifeEvent: normalizeStagedLifeEvent(state.stagedLifeEvent),
       weather: state.weather || { id: 'overcast', label: 'Overcast', icon: '☁' },
       streetEvents: state.streetEvents || [],
       nearbyBusinesses: state.nearbyBusinesses || [],
@@ -1888,6 +1891,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const lastLifeEventHookRef = useRef(null);
       const turnLifeEventRef = useRef(null);
       const stagedLifeEventRef = useRef(null);
+      const queuedLifeEventRef = useRef(null);
       const [relationshipMemories, setRelationshipMemories] = useState([]);
       const syncRelationshipMemories = (list) => {
         const patched = withRelationshipMemoriesOnLive(liveRef.current, list);
@@ -1897,6 +1901,11 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         return next;
       };
       const clearTurnLifeEvent = () => {
+        turnLifeEventRef.current = null;
+      };
+      const restoreStagedLifeEventFromSave = (hook) => {
+        stagedLifeEventRef.current = normalizeStagedLifeEvent(hook);
+        queuedLifeEventRef.current = null;
         turnLifeEventRef.current = null;
       };
       const processCommandRef = useRef(null);
@@ -2008,7 +2017,21 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         setLogs(Array.isArray(t.logs) ? t.logs : []);
         setLocation(t.location || "Unknown");
         setGameTime(t.gameTime ? new Date(t.gameTime) : new Date());
-        setContextPrompts(t.contextPrompts || ["Look around", "Check pockets", "Wait"]);
+        const basePrompts = t.contextPrompts || ['Look around', 'Check pockets', 'Wait'];
+        restoreStagedLifeEventFromSave(t.stagedLifeEvent);
+        if (stagedLifeEventRef.current?.prompts?.length) {
+          const seen = new Set();
+          const merged = [];
+          [...stagedLifeEventRef.current.prompts, ...basePrompts].forEach((p) => {
+            const k = String(p || '').trim().toLowerCase();
+            if (!k || seen.has(k)) return;
+            seen.add(k);
+            merged.push(String(p).trim());
+          });
+          setContextPrompts(merged.slice(0, 5));
+        } else {
+          setContextPrompts(basePrompts);
+        }
         setFactions({ ...INITIAL_FACTIONS, ...(t.factions || {}) });
         setConsequences(Array.isArray(t.consequences) ? t.consequences : []);
         setAmbientFeed(Array.isArray(t.ambientFeed) && t.ambientFeed.length
@@ -2511,19 +2534,34 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           }
 
           let lifeEventHookToApply = null;
+          let lifeEventChoiceIndex = -1;
           let presentChoiceHook = null;
-          if (stagedLifeEventRef.current && playerChoseLifeEventPrompt(command, stagedLifeEventRef.current)) {
-            lifeEventHookToApply = stagedLifeEventRef.current;
-            stagedLifeEventRef.current = null;
+          if (stagedLifeEventRef.current) {
+            const choiceIdx = matchLifeEventPromptChoice(command, stagedLifeEventRef.current);
+            if (choiceIdx >= 0) {
+              lifeEventHookToApply = stagedLifeEventRef.current;
+              lifeEventChoiceIndex = choiceIdx;
+              stagedLifeEventRef.current = null;
+            }
           }
           const turnHook = turnLifeEventRef.current;
           turnLifeEventRef.current = null;
-          if (!lifeEventHookToApply && turnHook) {
+          const enqueueLifeEvent = (hook) => {
+            if (!hook) return;
+            if (!queuedLifeEventRef.current) queuedLifeEventRef.current = hook;
+          };
+          if (turnHook) {
             if (hookRequiresPlayerChoice(turnHook)) {
-              stagedLifeEventRef.current = turnHook;
-              presentChoiceHook = turnHook;
-            } else {
+              if (!stagedLifeEventRef.current) {
+                stagedLifeEventRef.current = turnHook;
+                presentChoiceHook = turnHook;
+              } else {
+                enqueueLifeEvent(turnHook);
+              }
+            } else if (!lifeEventHookToApply) {
               lifeEventHookToApply = turnHook;
+            } else {
+              enqueueLifeEvent(turnHook);
             }
           }
 
@@ -3082,7 +3120,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             liveRef.current.relationshipMemories || relationshipMemories
           );
           let newConsequences = [...(liveRef.current.consequences || consequences || [])];
-          const applyOneLifeEvent = (hook, { presentationOnly = false } = {}) => {
+          const applyOneLifeEvent = (hook, { presentationOnly = false, choiceIndex = null } = {}) => {
             if (!hook) return;
             if (presentationOnly) {
               const pres = presentLifeEventHook(hook);
@@ -3100,7 +3138,8 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
               hook,
               { consequences: newConsequences },
               newTime.toISOString(),
-              newTime.getTime()
+              newTime.getTime(),
+              choiceIndex
             );
             newConsequences = lifeFx.consequences;
             if (lifeFx.statsDelta.money) {
@@ -3135,10 +3174,23 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             }
           };
           if (lifeEventHookToApply) {
-            applyOneLifeEvent(lifeEventHookToApply);
+            applyOneLifeEvent(lifeEventHookToApply, {
+              choiceIndex: lifeEventChoiceIndex >= 0 ? lifeEventChoiceIndex : null
+            });
           } else if (presentChoiceHook) {
             applyOneLifeEvent(presentChoiceHook, { presentationOnly: true });
           }
+          if (!stagedLifeEventRef.current && queuedLifeEventRef.current) {
+            const queued = queuedLifeEventRef.current;
+            queuedLifeEventRef.current = null;
+            if (hookRequiresPlayerChoice(queued)) {
+              stagedLifeEventRef.current = queued;
+              applyOneLifeEvent(queued, { presentationOnly: true });
+            } else {
+              applyOneLifeEvent(queued);
+            }
+          }
+          setContextPrompts(mergedPrompts);
 
           newRelationshipMemories = ingestNpcRapportMemories(
             newRelationshipMemories,
@@ -3235,7 +3287,8 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             contextPrompts: mergedPrompts,
             factions: newFactions, consequences: newConsequences, ambientFeed, caseFiles,
             quests: newQuests, trackedQuestId: newTracked, worldItems: newWorld, conversation: newConversation,
-            relationshipMemories: newRelationshipMemories
+            relationshipMemories: newRelationshipMemories,
+            stagedLifeEvent: normalizeStagedLifeEvent(stagedLifeEventRef.current)
           };
 
           // Keep this character's isolated DB in the entities map (never invent a new id mid-game).
@@ -4259,6 +4312,8 @@ LINKS:
         incoming.npcs = visibleCast(incomingName);
         incoming.conversation = null;
         incoming.inVehicle = incoming.inVehicle || null;
+        queuedLifeEventRef.current = null;
+        turnLifeEventRef.current = null;
         nextEntities[targetId] = incoming;
         entitiesRef.current = nextEntities;
         setEntities(nextEntities);

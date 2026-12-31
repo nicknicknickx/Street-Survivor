@@ -9,7 +9,8 @@ import {
   findQuestIndex,
   effectiveRewardsStructured,
   parseExplicitDollarAmount,
-  failureCostsMentionReputation
+  failureCostsMentionReputation,
+  questRewardMoney
 } from './quests.js';
 
 test('migrateQuestsFromSave upgrades thin quest shape', () => {
@@ -180,4 +181,18 @@ test('failure costs use explicit dollars only and word-boundary reputation', () 
   const out = applyQuestSettlements(prev, next, { stats: { money: 50, rep: 40 }, inventory: [], npcs: [] });
   assert.equal(out.stats.money, 50);
   assert.equal(out.stats.rep, 40);
+});
+
+test('questRewardMoney pays numeric structured money without dollar text', () => {
+  assert.equal(questRewardMoney({ money: 40 }, 'completion bonus'), 40);
+  const prev = [normalizeQuest({
+    id: 'q_num',
+    title: 'Side gig',
+    status: 'active',
+    rewards: 'completion bonus',
+    rewardsStructured: { money: 40 }
+  })];
+  const next = [{ ...prev[0], status: 'completed' }];
+  const paid = applyQuestSettlements(prev, next, { stats: { money: 10 }, inventory: [], npcs: [] });
+  assert.equal(paid.stats.money, 50);
 });

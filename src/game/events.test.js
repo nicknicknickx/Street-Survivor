@@ -9,6 +9,9 @@ import {
   hookRequiresPlayerChoice,
   presentLifeEventHook,
   playerChoseLifeEventPrompt,
+  matchLifeEventPromptChoice,
+  effectsForLifeEventChoice,
+  normalizeStagedLifeEvent,
   resolveLifeEventMemoryNpc
 } from './events.js';
 
@@ -82,12 +85,39 @@ test('choice life events present without applying stats', () => {
   assert.equal(applied.consequences.length, 1);
 });
 
-test('playerChoseLifeEventPrompt matches staged prompts', () => {
+test('playerChoseLifeEventPrompt matches full prompt selections only', () => {
   const hook = EVENT_POOL.find(e => e.id === 'neighbor_favor');
-  assert.ok(
-    playerChoseLifeEventPrompt('Help them with the favor today', hook)
-  );
-  assert.equal(playerChoseLifeEventPrompt('walk away', hook), false);
+  const pay = EVENT_POOL.find(e => e.id === 'bill_due');
+  assert.equal(matchLifeEventPromptChoice(hook.prompts[0], hook), 0);
+  assert.ok(playerChoseLifeEventPrompt(hook.prompts[0], hook));
+  assert.equal(playerChoseLifeEventPrompt('help', hook), false);
+  assert.equal(playerChoseLifeEventPrompt('pay', pay), false);
+  assert.equal(playerChoseLifeEventPrompt('no', pay), false);
+});
+
+test('effectsForLifeEventChoice branches bill pay vs ignore', () => {
+  const hook = EVENT_POOL.find(e => e.id === 'bill_due');
+  const payFx = effectsForLifeEventChoice(hook, 0);
+  const ignoreFx = effectsForLifeEventChoice(hook, 1);
+  assert.ok(payFx.money);
+  assert.ok(ignoreFx.consequence);
+  assert.equal(payFx.consequence, undefined);
+});
+
+test('applyLifeEventHook uses choice branch for neighbor favor', () => {
+  const hook = EVENT_POOL.find(e => e.id === 'neighbor_favor');
+  const iso = '2026-04-01T10:00:00.000Z';
+  const helped = applyLifeEventHook(hook, { consequences: [] }, iso, Date.parse(iso), 0);
+  const refused = applyLifeEventHook(hook, { consequences: [] }, iso, Date.parse(iso), 1);
+  assert.equal(helped.memory.kind, 'favor');
+  assert.equal(refused.memory.kind, 'refusal');
+});
+
+test('normalizeStagedLifeEvent keeps hook payload for saves', () => {
+  const hook = pickLifeEventHook({ forcePick: true, year: 2026, hour: 12, gameTimeIso: '2026-01-01T12:00:00.000Z', questCount: 0 });
+  const saved = normalizeStagedLifeEvent(hook);
+  assert.equal(saved.id, hook.id);
+  assert.ok(saved.prompts.length >= 2);
 });
 
 test('resolveLifeEventMemoryNpc does not invent a person', () => {

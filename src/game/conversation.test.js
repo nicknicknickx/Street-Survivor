@@ -196,6 +196,23 @@ test('conversationSuggestionsFromGm prefers repaired conversation object', () =>
   assert.deepEqual(chips, ['Fresh reply A', 'Fresh reply B']);
 });
 
+test('NPC first-person quote with he said is synthesized', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Elias Thorn looked away. "I was never there that night," he said.',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /never there/i);
+});
+
+test('player pronoun narration does not become NPC reply', () => {
+  const narr = 'Grant stared hard. "I already told you the truth," he said.';
+  const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);
+  assert.equal(line, null);
+});
+
 test('said fallback runs when quote is not clearly NPC speech', () => {
   const narr = 'Grant stared. "I already told you the truth," he said. Elias Thorn muttered, "Fine — your call."';
   const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);

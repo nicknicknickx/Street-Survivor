@@ -275,14 +275,40 @@ function narrativeAttributesQuoteToNpc(text, quoteIndex, npcFirst, playerLabels,
   return false;
 }
 
-function playerOwnsAttributedQuote(text, quoteIndex, quoteText, playerLabels) {
-  if (/^\s*(I|I'm|I am|my)\b/i.test(String(quoteText || ''))) return true;
+function playerOwnsAttributedQuote(text, quoteIndex, quoteLen, quoteText, playerLabels, npcFirst) {
   const near = attributionWindow(text, quoteIndex);
+  const after = text.slice(quoteIndex, quoteIndex + quoteLen + 40);
+  const before = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
   const labels = playerLabels instanceof Set ? [...playerLabels] : (playerLabels || []);
-  return labels.some((label) => {
+  if (labels.some((label) => {
     if (!label || String(label).length < 2) return false;
     return new RegExp(`\\b${escapeRe(String(label))}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near);
-  });
+  })) return true;
+  if (/\b(he|she)\s+said\b/i.test(after)) {
+    for (const label of labels) {
+      if (!label || String(label).length < 2) continue;
+      if (new RegExp(`\\b${escapeRe(String(label))}\\b`, 'i').test(before)) return true;
+    }
+    if (npcFirst && new RegExp(`\\b${escapeRe(npcFirst)}\\b[^.]{0,32}\\b(said|mutters|asks)\\b`, 'i').test(before + after)) {
+      return false;
+    }
+    return false;
+  }
+  if (/^\s*(I|I'm|I am|my)\b/i.test(String(quoteText || ''))) return false;
+  return false;
+}
+
+function pronounQuoteIsNpc(text, quoteIndex, quoteLen, npcFirst, playerLabels) {
+  const after = text.slice(quoteIndex, quoteIndex + quoteLen + 36);
+  if (!/\b(he|she)\s+said\b/i.test(after)) return false;
+  const before = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
+  const labels = playerLabels instanceof Set ? [...playerLabels] : (playerLabels || []);
+  for (const label of labels) {
+    if (!label || String(label).length < 2) continue;
+    if (new RegExp(`\\b${escapeRe(String(label))}\\b`, 'i').test(before)) return false;
+  }
+  if (npcFirst && new RegExp(`\\b${escapeRe(npcFirst)}\\b`, 'i').test(before + after)) return true;
+  return true;
 }
 
 export function synthesizeNpcReplyFromNarrative(narrative, participants, playerLabels) {
@@ -295,12 +321,12 @@ export function synthesizeNpcReplyFromNarrative(narrative, participants, playerL
   for (let i = quotes.length - 1; i >= 0; i--) {
     const quoteText = quotes[i][1];
     const idx = quotes[i].index;
-    if (playerOwnsAttributedQuote(text, idx, quoteText, playerLabels)) continue;
+    const qLen = quotes[i][0].length;
+    if (playerOwnsAttributedQuote(text, idx, qLen, quoteText, playerLabels, first)) continue;
     if (narrativeAttributesQuoteToNpc(text, idx, first, playerLabels, participants)) {
       return { speaker: who, text: quoteText.trim() };
     }
-    const tail = text.slice(idx, idx + quotes[i][0].length + 32);
-    if (participants.length === 1 && /\b(he|she)\s+said\b/i.test(tail)) {
+    if (participants.length === 1 && pronounQuoteIsNpc(text, idx, qLen, first, playerLabels)) {
       return { speaker: who, text: quoteText.trim() };
     }
   }

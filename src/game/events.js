@@ -89,15 +89,87 @@ export function presentLifeEventHook(hook) {
   };
 }
 
-export function playerChoseLifeEventPrompt(command, stagedHook) {
-  if (!stagedHook?.prompts?.length) return false;
-  const cmd = String(command || '').trim().toLowerCase();
-  if (!cmd) return false;
-  return stagedHook.prompts.some(p => {
-    const prompt = String(p).trim().toLowerCase();
-    if (!prompt) return false;
-    return cmd.includes(prompt) || prompt.includes(cmd.slice(0, Math.min(40, cmd.length)));
+export function matchLifeEventPromptChoice(command, stagedHook) {
+  if (!stagedHook?.prompts?.length) return -1;
+  const raw = String(command || '').trim();
+  const cmd = raw.toLowerCase();
+  if (!cmd) return -1;
+  return stagedHook.prompts.findIndex((p) => {
+    const prompt = String(p).trim();
+    const pl = prompt.toLowerCase();
+    if (!pl) return false;
+    if (cmd === pl) return true;
+    if (raw.length >= 12 && cmd.includes(pl)) return true;
+    if (raw.length >= 12 && pl.includes(cmd)) return true;
+    return false;
   });
+}
+
+export function playerChoseLifeEventPrompt(command, stagedHook) {
+  return matchLifeEventPromptChoice(command, stagedHook) >= 0;
+}
+
+/** Per-prompt mechanical outcome (index 0 = first chip, usually the proactive option). */
+export function effectsForLifeEventChoice(hook, promptIndex) {
+  const id = hook?.id;
+  const base = hook?.effects || {};
+  const pick = Number(promptIndex);
+  if (!Number.isFinite(pick) || pick < 0) return { ...base };
+  const branches = {
+    bill_due: [
+      { money: -25 },
+      { consequence: base.consequence }
+    ],
+    neighbor_favor: [
+      { memory: { kind: 'favor', note: 'Helped when they asked.' } },
+      { memory: { kind: 'refusal', note: 'Refused the favor.' } }
+    ],
+    job_shift: [
+      { stat: { hunger: 2 } },
+      { heat: 4 }
+    ],
+    health_nudge: [
+      { stat: { hunger: 1 } },
+      { stat: { hunger: 5 }, heat: 1 }
+    ],
+    street_chance: [
+      { heat_chance: base.heat_chance, heat: base.heat },
+      {}
+    ],
+    family_message: [
+      { quest_seed: 'personal', memory: base.memory },
+      {}
+    ],
+    rumor: [
+      { quest_seed: 'social' },
+      {}
+    ],
+    windfall: [
+      { money_chance: base.money_chance, money_amount: base.money_amount },
+      {}
+    ],
+    police_presence: [
+      {},
+      { heat: base.heat || 2 }
+    ],
+    old_debt: [
+      { memory: { kind: 'debt', note: 'Paid toward the debt.' } },
+      { memory: { kind: 'debt', note: 'Stalled on the debt.' } }
+    ]
+  };
+  const list = branches[id];
+  if (!list || pick >= list.length) return pick === 0 ? { ...base } : {};
+  return list[pick] || {};
+}
+
+export function normalizeStagedLifeEvent(hook) {
+  if (!hook?.id) return null;
+  return {
+    id: hook.id,
+    hook: hook.hook || '',
+    effects: hook.effects || {},
+    prompts: hook.prompts || []
+  };
 }
 
 export function resolveLifeEventMemoryNpc(hook, ctx = {}) {
@@ -150,6 +222,9 @@ export function applyStructuredEventEffects(state = {}, hook, opts = {}) {
     const amt = effects.money_amount || 8 + Math.floor(rand() * 20);
     statsDelta.money = (statsDelta.money || 0) + amt;
   }
+  if (effects.money) {
+    statsDelta.money = (statsDelta.money || 0) + Number(effects.money);
+  }
 
   next.consequences = consequences;
   return {
@@ -162,11 +237,14 @@ export function applyStructuredEventEffects(state = {}, hook, opts = {}) {
   };
 }
 
-export function applyLifeEventHook(hook, state, gameTimeIso, nowMs) {
-  return applyStructuredEventEffects(state, hook, {
+export function applyLifeEventHook(hook, state, gameTimeIso, nowMs, choiceIndex = null) {
+  const useChoice = choiceIndex != null && hookRequiresPlayerChoice(hook);
+  const effects = useChoice ? effectsForLifeEventChoice(hook, choiceIndex) : (hook?.effects || {});
+  const hookForFx = { ...hook, effects };
+  return applyStructuredEventEffects(state, hookForFx, {
     gameTimeIso,
     nowMs,
-    rng: mulberry32(hashSeed([hook.id, gameTimeIso, 'land']))
+    rng: mulberry32(hashSeed([hook.id, gameTimeIso, String(choiceIndex ?? ''), 'land']))
   });
 }
 

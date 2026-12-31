@@ -68,6 +68,15 @@ export function parseExplicitDollarAmount(text) {
   return parseMoneyValue(m[0]);
 }
 
+/** Cash reward from structured money (numeric or $ text) or explicit $ in rewards string. */
+export function questRewardMoney(rs, rewardsText = '') {
+  const fromText = parseExplicitDollarAmount(rewardsText);
+  if (fromText) return fromText;
+  if (rs?.money == null) return 0;
+  if (typeof rs.money === 'number' && Number.isFinite(rs.money) && rs.money > 0) return rs.money;
+  return parseExplicitDollarAmount(rs.money);
+}
+
 export function failureCostsMentionReputation(costs) {
   const s = String(costs || '');
   return /\breputation\b/i.test(s) || /\brep\b/i.test(s);
@@ -302,7 +311,7 @@ export function applyQuestSettlements(prevQuests, nextQuests, state = {}) {
 
     if (wasActive && q.status === 'completed' && !q.rewardsApplied) {
       const rs = effectiveRewardsStructured(q);
-      const money = parseExplicitDollarAmount(rs.money) || parseExplicitDollarAmount(q.rewards);
+      const money = questRewardMoney(rs, q.rewards);
       if (money) {
         stats.money = Math.max(0, Number(stats.money || 0) + money);
         log.push(`Quest reward: +$${money.toFixed(2)} (${q.title})`);
