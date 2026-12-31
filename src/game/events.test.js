@@ -104,6 +104,13 @@ test('effectsForLifeEventChoice branches bill pay vs ignore', () => {
   assert.equal(payFx.consequence, undefined);
 });
 
+test('applyLifeEventHook omits prompts after a choice is resolved', () => {
+  const hook = EVENT_POOL.find(e => e.id === 'bill_due');
+  const iso = '2026-05-01T12:00:00.000Z';
+  const fx = applyLifeEventHook(hook, { consequences: [] }, iso, Date.parse(iso), 0);
+  assert.equal(fx.prompts.length, 0);
+});
+
 test('applyLifeEventHook uses choice branch for neighbor favor', () => {
   const hook = EVENT_POOL.find(e => e.id === 'neighbor_favor');
   const iso = '2026-04-01T10:00:00.000Z';

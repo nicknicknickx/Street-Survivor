@@ -213,6 +213,14 @@ test('player pronoun narration does not become NPC reply', () => {
   assert.equal(line, null);
 });
 
+test('NPC reply survives when player is addressed in lead-in', () => {
+  const narr = 'Elias Thorn looked at Grant. "Grant, I was never there that night," he said.';
+  const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /never there/i);
+});
+
 test('said fallback runs when quote is not clearly NPC speech', () => {
   const narr = 'Grant stared. "I already told you the truth," he said. Elias Thorn muttered, "Fine — your call."';
   const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);

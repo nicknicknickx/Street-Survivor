@@ -3169,15 +3169,13 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                 at: newTime.toISOString()
               });
             }
-            if (lifeFx.prompts?.length && !(newConversation?.active)) {
-              mergedPrompts = [...lifeFx.prompts, ...(mergedPrompts || [])].slice(0, 5);
-            }
           };
           if (lifeEventHookToApply) {
             applyOneLifeEvent(lifeEventHookToApply, {
               choiceIndex: lifeEventChoiceIndex >= 0 ? lifeEventChoiceIndex : null
             });
-          } else if (presentChoiceHook) {
+          }
+          if (presentChoiceHook) {
             applyOneLifeEvent(presentChoiceHook, { presentationOnly: true });
           }
           if (!stagedLifeEventRef.current && queuedLifeEventRef.current) {
@@ -3586,6 +3584,7 @@ LINKS:
         quests: liveRef.current.quests ?? quests,
         trackedQuestId, worldItems: liveRef.current.worldItems ?? worldItems,
         conversation: liveRef.current.conversation ?? conversationRef.current ?? conversation,
+        stagedLifeEvent: normalizeStagedLifeEvent(stagedLifeEventRef.current),
         weather, streetEvents, nearbyBusinesses, footTraffic, radioLine
       });
 

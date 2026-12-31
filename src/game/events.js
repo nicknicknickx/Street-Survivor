@@ -227,11 +227,12 @@ export function applyStructuredEventEffects(state = {}, hook, opts = {}) {
   }
 
   next.consequences = consequences;
+  const outPrompts = opts.omitChoicePrompts ? [] : (hook.prompts || []);
   return {
     state: next,
     consequences,
     statsDelta,
-    prompts: hook.prompts || [],
+    prompts: outPrompts,
     memory: effects.memory || null,
     livingText: hook.hook
   };
@@ -244,6 +245,7 @@ export function applyLifeEventHook(hook, state, gameTimeIso, nowMs, choiceIndex 
   return applyStructuredEventEffects(state, hookForFx, {
     gameTimeIso,
     nowMs,
+    omitChoicePrompts: useChoice,
     rng: mulberry32(hashSeed([hook.id, gameTimeIso, String(choiceIndex ?? ''), 'land']))
   });
 }

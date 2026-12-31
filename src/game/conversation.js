@@ -275,40 +275,46 @@ function narrativeAttributesQuoteToNpc(text, quoteIndex, npcFirst, playerLabels,
   return false;
 }
 
-function playerOwnsAttributedQuote(text, quoteIndex, quoteLen, quoteText, playerLabels, npcFirst) {
-  const near = attributionWindow(text, quoteIndex);
-  const after = text.slice(quoteIndex, quoteIndex + quoteLen + 40);
-  const before = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
+const GENERIC_PLAYER_LABELS = new Set(['you', 'player', 'me']);
+
+function playerNameLabelsOnly(playerLabels) {
   const labels = playerLabels instanceof Set ? [...playerLabels] : (playerLabels || []);
-  if (labels.some((label) => {
-    if (!label || String(label).length < 2) return false;
-    return new RegExp(`\\b${escapeRe(String(label))}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near);
-  })) return true;
-  if (/\b(he|she)\s+said\b/i.test(after)) {
-    for (const label of labels) {
-      if (!label || String(label).length < 2) continue;
-      if (new RegExp(`\\b${escapeRe(String(label))}\\b`, 'i').test(before)) return true;
-    }
-    if (npcFirst && new RegExp(`\\b${escapeRe(npcFirst)}\\b[^.]{0,32}\\b(said|mutters|asks)\\b`, 'i').test(before + after)) {
-      return false;
-    }
-    return false;
-  }
+  return labels.filter((label) => {
+    const s = String(label || '').trim().toLowerCase();
+    return s.length > 1 && !GENERIC_PLAYER_LABELS.has(s);
+  });
+}
+
+function playerSaidInAttributionWindow(near, nameLabels) {
+  return nameLabels.some((label) =>
+    new RegExp(`\\b${escapeRe(String(label))}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near)
+  );
+}
+
+function pronounQuoteSpeakerSide(text, quoteIndex, quoteLen, playerLabels, npcFirst, participantFull) {
+  const after = text.slice(quoteIndex, quoteIndex + quoteLen + 36);
+  if (!/\b(he|she)\s+said\b/i.test(after)) return null;
+  const before = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
+  const names = playerNameLabelsOnly(playerLabels);
+  const npcTokens = [participantFull, npcFirst].filter(Boolean);
+  if (npcTokens.some((n) => new RegExp(`\\b${escapeRe(String(n))}\\b`, 'i').test(before))) return 'npc';
+  if (names.some((n) => new RegExp(`\\b${escapeRe(String(n))}\\b`, 'i').test(before))) return 'player';
+  return 'npc';
+}
+
+function playerOwnsAttributedQuote(text, quoteIndex, quoteLen, quoteText, playerLabels, npcFirst, participantFull) {
+  const near = attributionWindow(text, quoteIndex);
+  const names = playerNameLabelsOnly(playerLabels);
+  if (playerSaidInAttributionWindow(near, names)) return true;
+  const side = pronounQuoteSpeakerSide(text, quoteIndex, quoteLen, playerLabels, npcFirst, participantFull);
+  if (side === 'player') return true;
+  if (side === 'npc') return false;
   if (/^\s*(I|I'm|I am|my)\b/i.test(String(quoteText || ''))) return false;
   return false;
 }
 
-function pronounQuoteIsNpc(text, quoteIndex, quoteLen, npcFirst, playerLabels) {
-  const after = text.slice(quoteIndex, quoteIndex + quoteLen + 36);
-  if (!/\b(he|she)\s+said\b/i.test(after)) return false;
-  const before = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
-  const labels = playerLabels instanceof Set ? [...playerLabels] : (playerLabels || []);
-  for (const label of labels) {
-    if (!label || String(label).length < 2) continue;
-    if (new RegExp(`\\b${escapeRe(String(label))}\\b`, 'i').test(before)) return false;
-  }
-  if (npcFirst && new RegExp(`\\b${escapeRe(npcFirst)}\\b`, 'i').test(before + after)) return true;
-  return true;
+function pronounQuoteIsNpc(text, quoteIndex, quoteLen, npcFirst, playerLabels, participantFull) {
+  return pronounQuoteSpeakerSide(text, quoteIndex, quoteLen, playerLabels, npcFirst, participantFull) === 'npc';
 }
 
 export function synthesizeNpcReplyFromNarrative(narrative, participants, playerLabels) {
@@ -322,11 +328,11 @@ export function synthesizeNpcReplyFromNarrative(narrative, participants, playerL
     const quoteText = quotes[i][1];
     const idx = quotes[i].index;
     const qLen = quotes[i][0].length;
-    if (playerOwnsAttributedQuote(text, idx, qLen, quoteText, playerLabels, first)) continue;
+    if (playerOwnsAttributedQuote(text, idx, qLen, quoteText, playerLabels, first, who)) continue;
     if (narrativeAttributesQuoteToNpc(text, idx, first, playerLabels, participants)) {
       return { speaker: who, text: quoteText.trim() };
     }
-    if (participants.length === 1 && pronounQuoteIsNpc(text, idx, qLen, first, playerLabels)) {
+    if (participants.length === 1 && pronounQuoteIsNpc(text, idx, qLen, first, playerLabels, who)) {
       return { speaker: who, text: quoteText.trim() };
     }
   }
