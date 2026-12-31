@@ -1,5 +1,6 @@
 import { generateLife } from './generate.js';
 import { addictionLabels, lifeSuggestions, startCommand } from './profile.js';
+import { institutionsFor } from '../world/institutions.js';
 
 export function buildRandomLifeStart(options) {
   const { profile, people, when, items } = generateLife(options);
@@ -30,7 +31,11 @@ export function buildRandomLifeStart(options) {
     year: profile.world.year,
     location: profile.moment.location,
     money: profile.finances.cashOnHand,
-    lifeProfile: profile
+    lifeProfile: profile,
+    personRecord: profile.personRecord,
+    idLabel: profile.personRecord?.idLabel,
+    ssn: profile.personRecord?.idNumber || '',
+    demeanor: profile.personRecord?.demeanor
   };
   const hardship = profile.situation === 'hardship';
   return {
@@ -59,7 +64,15 @@ export function buildRandomLifeStart(options) {
     skills: profile.skills,
     diary: profile.history.slice(-3).reverse().map(h => ({ time: String(h.year), text: h.event })),
     contextPrompts: lifeSuggestions(charData, profile.moment.location),
-    worldSettings: { year: profile.world.year, startingLocation: profile.world.location, techLevel: profile.world.era, tone: 'realistic', worldLore: '', localLore: '' },
+    worldSettings: {
+      year: profile.world.year,
+      startingLocation: profile.world.location,
+      techLevel: profile.world.era,
+      tone: 'realistic',
+      worldLore: '',
+      localLore: '',
+      institutions: institutionsFor({ year: profile.world.year, location: profile.world.location })
+    },
     command: startCommand(profile)
   };
 }

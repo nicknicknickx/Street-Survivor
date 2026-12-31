@@ -6,6 +6,9 @@ import LifeProfilePanel from './life/LifeProfilePanel.jsx';
 import RandomLifeSetup from './life/RandomLifeSetup.jsx';
 import LifeCreator from './life/LifeCreator.jsx';
 import { startFromAuthored } from './life/authored.js';
+import { enrichNpc, enrichChar, enrichCast, worldFromState, rememberWorld, civicFor, gmCivicContext, gmPersonContext } from './world/attach.js';
+import PersonRecord from './world/PersonRecord.jsx';
+import CivicPanel from './world/CivicPanel.jsx';
 
 
     
@@ -793,7 +796,7 @@ import { startFromAuthored } from './life/authored.js';
       const weakAppearance = !npc.appearance
         || /seen briefly|seen in the city|street-worn figure|no detailed description|appearance unknown/i.test(npc.appearance);
       const weakRole = !npc.role || /^(contact|person of interest|npc)$/i.test(npc.role);
-      return {
+      return enrichNpc({
         ...npc,
         age: npc.age || gen.age,
         role: weakRole ? gen.role : npc.role,
@@ -811,7 +814,7 @@ import { startFromAuthored } from './life/authored.js';
         backstory: npc.backstory || gen.backstory,
         dossier: npc.dossier || gen.dossier,
         notes: npc.notes || gen.dossier
-      };
+      });
     };
 
     const samePlace = (a, b) => {
@@ -959,7 +962,7 @@ import { startFromAuthored } from './life/authored.js';
     }
 
     function seedCityCast(year, playerName, startLocation, when) {
-      const y = Number(year) || 2026;
+      const y = Number.isFinite(Number(year)) ? Math.trunc(Number(year)) : 2026;
       const roles = eraRolePool(y);
       usedNames.clear();
       const used = [String(playerName || '').toLowerCase(), String(playerName || '').trim().split(/\s+/)[0].toLowerCase()].filter(Boolean);
@@ -1826,6 +1829,13 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const [worldYear, setWorldYear] = useState(2026);
       const [worldSettings, setWorldSettings] = useState(null);
       const [location, setLocation] = useState("Warehouse District - Meeting Point");
+      useEffect(() => {
+        if (appState !== 'playing') return;
+        rememberWorld({
+          year: gameTime instanceof Date ? gameTime.getFullYear() : worldYear,
+          location: worldSettings?.startingLocation || charData?.lifeProfile?.world?.location || location
+        });
+      }, [appState, gameTime, worldYear, worldSettings, charData, location]);
       const [contextPrompts, setContextPrompts] = useState(["Look around", "Check pockets", "Wait"]);
       const [factions, setFactions] = useState(INITIAL_FACTIONS);
       const [consequences, setConsequences] = useState([]);
@@ -1841,6 +1851,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
       const processCommandRef = useRef(null);
       const liveRef = useRef({});
       const cityCastRef = useRef([]);
+      const worldSettingsRef = useRef(null);
       const entitiesRef = useRef(entities);
       const processingRef = useRef(false);
       const pendingCommandRef = useRef(null);
@@ -1921,7 +1932,9 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           incomingCall: (t.phoneData && t.phoneData.incomingCall) || null,
           owner: (t.phoneData && t.phoneData.owner) || null
         };
-        setCharData(t.charData || {});
+        const civicWorld = worldFromState({ gameTime: t.gameTime, worldSettings: t.worldSettings || worldSettingsRef.current, charData: t.charData, location: t.location });
+        const liveChar = enrichChar(t.charData || {}, civicWorld);
+        setCharData(liveChar);
         setStats({ ...INITIAL_STATS, ...(t.stats || {}) });
         setHealthData(t.healthData || INITIAL_HEALTH);
         setInventory(Array.isArray(t.inventory) ? t.inventory : []);
@@ -1932,7 +1945,8 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
           ? cityCastRef.current
           : (Array.isArray(t.npcs) ? t.npcs : []);
         if (!cityCastRef.current.length && sourceCast.length) cityCastRef.current = sourceCast;
-        const visiblePeople = sourceCast.filter(n => n?.name && String(n.name).trim().toLowerCase() !== selfName);
+        const visiblePeople = enrichCast(sourceCast.filter(n => n?.name && String(n.name).trim().toLowerCase() !== selfName), civicWorld);
+        cityCastRef.current = enrichCast(sourceCast, civicWorld);
         setNpcs(visiblePeople);
         if (t.gameTime) setWorldYear(new Date(t.gameTime).getFullYear());
         setToolsOpen(false);
@@ -1965,7 +1979,7 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
         conversationRef.current = t.conversation || null;
         liveRef.current = {
           entityId: entityId || liveRef.current.entityId || null,
-          charData: t.charData || {},
+          charData: liveChar,
           stats: { ...INITIAL_STATS, ...(t.stats || {}) },
           healthData: t.healthData || INITIAL_HEALTH,
           inventory: Array.isArray(t.inventory) ? t.inventory : [],
@@ -2156,9 +2170,12 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
             `npcs=${JSON.stringify(orderByCloseness(currentState.npcs || [], currentState.charData?.lifeProfile).slice(0, 8).map(n => ({
               name: n.name, loc: n.current_location, act: n.current_activity,
               role: n.role, rapport: n.rapport, home: n.home, workplace: n.workplace,
-              drive: n.drive, personality: n.personality
+              drive: n.drive, personality: n.personality,
+              attitude: n.personRecord?.attitude, demeanor: n.demeanor || n.personRecord?.demeanor
             })))}`,
             `LIVING: Each named person has their own job, home, and hour-by-hour life. Keep npc_updates consistent with that life and the year.`,
+            gmCivicContext(worldFromState({ gameTime: clockSrc, worldSettings, charData: currentState.charData, location: currentState.location || location })),
+            gmPersonContext(currentState.charData, currentState.npcs),
             gmProfileContext(currentState.charData),
             `ACTION: ${command}`,
             `Return JSON for this action only.`
@@ -3032,7 +3049,12 @@ During intimate scenes keep conversation.active true. contextual_prompts = full 
                 current_activity: n.current_activity || 'Present in scene',
                 liveBio: n.liveBio || person.dossier || '',
                 isNpc: true,
-                sourceNpc: n.name
+                sourceNpc: n.name,
+                age: person.age || n.age,
+                personRecord: person.personRecord,
+                demeanor: n.demeanor || person.demeanor,
+                idLabel: person.personRecord?.idLabel,
+                ssn: person.personRecord?.idNumber || ''
               },
               stats: { ...INITIAL_STATS, money: 40 + (seedFromName(n.name) % 80) },
               healthData: {
@@ -3914,7 +3936,7 @@ LINKS:
         const world = fromChar?.lifeProfile?.world;
         if (!world || !npc || incoming.charData?.lifeProfile) return;
         const lifeProfile = profileForNpc(npc, cityCastRef.current, world);
-        incoming.charData = { ...incoming.charData, age: lifeProfile.identity.age, occupation: npc.role, home: npc.home, lifeProfile };
+        incoming.charData = enrichChar({ ...incoming.charData, age: lifeProfile.identity.age, occupation: npc.role, home: npc.home, lifeProfile, personRecord: npc.personRecord || lifeProfile.personRecord }, world);
         incoming.healthData = { ...(incoming.healthData || INITIAL_HEALTH), addictions: addictionLabels(lifeProfile), conditions: lifeProfile.health.conditions };
         incoming.skills = (lifeProfile.skills || []).map(enrichSkill);
         incoming.stats = { ...(incoming.stats || INITIAL_STATS), money: lifeProfile.finances.cashOnHand };
@@ -4250,7 +4272,12 @@ LINKS:
             current_activity: person.current_activity || 'Living their day',
             liveBio: liveNpcBrief(person, when, year),
             isNpc: true,
-            sourceNpc: person.name
+            sourceNpc: person.name,
+            age: person.age,
+            demeanor: person.demeanor,
+            personRecord: person.personRecord,
+            idLabel: person.personRecord?.idLabel,
+            ssn: person.personRecord?.idNumber || ''
           },
           stats: { ...INITIAL_STATS, money: 18 + (seedFromName(person.name) % 140) },
           healthData: {
@@ -4314,6 +4341,7 @@ LINKS:
         const eid = `ent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         const saveId = options.saveId || activeSaveId || `save_${Date.now()}`;
 
+        rememberWorld({ year: startYear, location: (life ? life.worldSettings?.startingLocation : null) || characterInfo.location || characterInfo.worldSettings?.startingLocation });
         const who = ensureNpcBackstory({
           name: whoName,
           role: characterInfo.backgroundDetails || characterInfo.backgroundId,
@@ -4415,9 +4443,12 @@ LINKS:
             );
           }
         }, 450);
+        const nextWorld = life ? life.worldSettings : (characterInfo.worldSettings || window.__worldSettings || null);
+        worldSettingsRef.current = nextWorld;
         applyEntityState(fresh, eid);
         setWorldYear(startYear);
-        setWorldSettings(life ? life.worldSettings : (characterInfo.worldSettings || window.__worldSettings || null));
+        rememberWorld({ year: startYear, location: nextWorld?.startingLocation || characterInfo.location });
+        setWorldSettings(nextWorld);
         setAppState('playing');
         saveGame({ ...fresh, activeEntityId: eid, entities: nextEntities, ...(life ? { worldSettings: life.worldSettings } : {}) }, saveId);
       };
@@ -4438,6 +4469,7 @@ LINKS:
       };
 
       const loadGame = (save) => {
+        worldSettingsRef.current = save.worldSettings || null;
         setActiveSaveId(save.id);
         // Prefer multi-entity map if present
         if (save.entities && typeof save.entities === 'object' && Object.keys(save.entities).length > 0) {
@@ -4467,7 +4499,8 @@ LINKS:
               });
             }
           });
-          cityCastRef.current = Array.from(castMap.values());
+          const loadWorld = worldFromState({ gameTime: ents[eid]?.gameTime, worldSettings: save.worldSettings, charData: ents[eid]?.charData, location: ents[eid]?.location });
+          cityCastRef.current = enrichCast(Array.from(castMap.values()), loadWorld);
           applyEntityState(ents[eid], eid);
           const loadedTime = ents[eid]?.gameTime ? new Date(ents[eid].gameTime) : null;
           if (loadedTime) setWorldYear(loadedTime.getFullYear());
@@ -4477,10 +4510,12 @@ LINKS:
           const snap = snapshotEntity(save);
           setEntities({ [eid]: snap });
           setActiveEntityId(eid);
-          cityCastRef.current = Array.isArray(snap.npcs) ? snap.npcs : [];
+          const loadWorld = worldFromState({ gameTime: snap.gameTime, worldSettings: save.worldSettings, charData: snap.charData, location: snap.location });
+          cityCastRef.current = enrichCast(Array.isArray(snap.npcs) ? snap.npcs : [], loadWorld);
           applyEntityState(snap, eid);
           if (snap.gameTime) setWorldYear(new Date(snap.gameTime).getFullYear());
         }
+        worldSettingsRef.current = save.worldSettings || null;
         if (save.worldSettings) setWorldSettings(save.worldSettings);
         setAppState('playing');
         setTimeout(() => {
@@ -4884,6 +4919,7 @@ LINKS:
                         diary={diary}
                         location={location}
                         gameTime={gameTime}
+                        institutions={civicFor(worldFromState({ gameTime, worldSettings, charData, location }), worldSettings?.institutions)}
                         onCallNpc={(name) => {
                           setActiveModal(null);
                           processCommand(`[PHONE] Player calls ${name}`, false);
@@ -6383,7 +6419,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
       );
     }
 
-    function ProfileView({ charData, stats, healthData, npcs, skills, diary, location, gameTime, onCallNpc, onTextNpc, onSwitchNpc, onTalkNpc, onBorrowDevice, onGoNpc, onLookPlace, onLookSelf, initialNpc }) {
+    function ProfileView({ charData, stats, healthData, npcs, skills, diary, location, gameTime, institutions, onCallNpc, onTextNpc, onSwitchNpc, onTalkNpc, onBorrowDevice, onGoNpc, onLookPlace, onLookSelf, initialNpc }) {
       const [tab, setTab] = useState(initialNpc ? 'network' : (charData?.lifeProfile ? 'life' : 'status'));
       const lifeProfile = profileFor(charData, { skills, healthData, stats });
       const [selectedNpcName, setSelectedNpcName] = useState(initialNpc || null);
@@ -6512,6 +6548,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
                 <div className="text-gray-300">Home: {n.home || 'Not recorded'}</div>
                 <div className="text-gray-300">Belongs at: {n.workplace || 'Not recorded'}</div>
               </div>
+              <PersonRecord record={n.personRecord} />
               {(n.backstory || n.dossier || n.origin) && (
                 <div className="bg-gray-900 p-3 rounded border border-cyan-900/40 text-xs space-y-2">
                   <div className="text-[10px] text-cyan-500 uppercase font-bold">Life story</div>
@@ -6592,7 +6629,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             />
             <div className="min-w-0 flex-1">
               <div className="text-xl font-bold text-white uppercase">{playerName}</div>
-              <div className="text-gray-500 text-xs">DOB: {charData?.dob || '-'} · SSN: {charData?.ssn || '-'}</div>
+              <div className="text-gray-500 text-xs">DOB: {charData?.dob || '-'} · {charData?.idLabel || charData?.personRecord?.idLabel || 'ID'}: {charData?.personRecord?.idNumber || charData?.ssn || 'none issued'}</div>
               <button type="button" className="block text-[10px] text-cyan-400 mt-0.5 text-left" onClick={() => onLookPlace && onLookPlace()}>📍 {location || 'Unknown'}</button>
               <button type="button" className="block mt-0.5 text-[10px] text-gray-400 text-left" onClick={() => onLookSelf && onLookSelf()}>Activity: {charData?.current_activity || 'Active in scene'} · Mood: {charData?.mood || healthData?.mental_status || 'Steady'}</button>
               <div className="text-green-400 font-bold mt-1">FUNDS: ${Number(stats?.money || 0).toFixed(2)}</div>
@@ -6604,7 +6641,7 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             </div>
           </div>
           <div className="flex border-b border-gray-800 bg-[#0f1115]">
-            {['life', 'status', 'skills', 'network', 'diary'].map(t => (
+            {['life', 'status', 'civic', 'skills', 'network', 'diary'].map(t => (
               <button key={t} onClick={() => setTab(t)}
                 className={`flex-1 py-2.5 text-xs font-bold tracking-widest uppercase ${tab === t ? 'text-blue-400 border-b-2 border-blue-500' : 'text-gray-500'}`}>
                 {t}
@@ -6612,7 +6649,8 @@ Return JSON: {"world_lore":"2-4 short paragraphs","local_lore":"2-3 short paragr
             ))}
           </div>
           <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-            {tab === 'life' && <LifeProfilePanel profile={lifeProfile} npcs={npcs} onOpenPerson={setSelectedNpcName} />}
+            {tab === 'life' && <LifeProfilePanel profile={lifeProfile} npcs={npcs} onOpenPerson={setSelectedNpcName} record={charData?.personRecord} />}
+            {tab === 'civic' && <CivicPanel institutions={institutions} />}
             {tab === 'status' && (
               <div className="space-y-3">
                 <div className="bg-gray-900 p-3 rounded border border-gray-800 text-xs space-y-2">

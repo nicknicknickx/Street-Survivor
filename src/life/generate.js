@@ -2,6 +2,7 @@ import { createRng } from './rng.js';
 import { createNamer, DEFAULT_PLACES } from './names.js';
 import { eraFor, LIFE_SITUATIONS } from './eras.js';
 import { routineAt, placeIn, article } from './routine.js';
+import { withPersonRecord, personRecord } from '../world/person.js';
 
 export const MIN_ADULT_AGE = 21;
 export const PROFILE_VERSION = 1;
@@ -469,7 +470,18 @@ export function generateLife({ year = new Date().getFullYear(), location, seed, 
   };
   profile.summary = summarize(self, profile);
 
-  const people = [...family, ...friends].map(p => toNpc(p, when, self.name));
+  const world = { year: worldYear, location: region };
+  profile.personRecord = personRecord({
+    name: `${self.firstName} ${self.lastName}`,
+    age,
+    likes,
+    dislikes,
+    origin: self.birthplace,
+    role: job?.title,
+    hustle: hustle?.activity
+  }, world);
+
+  const people = [...family, ...friends].map(p => withPersonRecord(toNpc(p, when, self.name), world));
   const familyNames = family.map(f => f.name);
   people.forEach(p => {
     if (familyNames.includes(p.name)) p.network = [self.name, ...familyNames.filter(n => n !== p.name)].slice(0, 4);
@@ -478,7 +490,7 @@ export function generateLife({ year = new Date().getFullYear(), location, seed, 
   // A few neighbors round out the world.
   for (let i = 0; i < 3; i++) {
     const n = relationPerson(rng, ctx, { relation: 'acquaintance', age: rng.int(22, 65), closeness: rng.int(5, 25) });
-    people.push(toNpc(n, when, self.name));
+    people.push(withPersonRecord(toNpc(n, when, self.name), world));
   }
 
   return { profile, people, when, items: startingItems(era, profile) };

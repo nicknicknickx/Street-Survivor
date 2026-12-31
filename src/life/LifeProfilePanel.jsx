@@ -1,4 +1,5 @@
 import React from 'react';
+import PersonRecord from '../world/PersonRecord.jsx';
 
 function Section({ title, children }) {
   return (
@@ -42,12 +43,13 @@ function People({ people, npcs, onOpen }) {
   });
 }
 
-export default function LifeProfilePanel({ profile: p, npcs, onOpenPerson }) {
+export default function LifeProfilePanel({ profile: p, npcs, onOpenPerson, record }) {
   const cur = p.finances?.currency;
   const year = (y) => (y < 0 ? `${Math.abs(y)} BCE` : y);
   return (
     <div className="space-y-3" data-life-profile>
       {p.legacy && <p className="text-[11px] text-gray-500">This life was created without a full Lxfe profile. Showing what is known.</p>}
+      <PersonRecord record={record || p.personRecord} />
       <Section title="Overview">
         {p.summary && <p className="text-gray-200 leading-relaxed">{p.summary}</p>}
         <Row label="Age" value={p.identity?.age} />
