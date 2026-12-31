@@ -291,14 +291,64 @@ function playerSaidInAttributionWindow(near, nameLabels) {
   );
 }
 
+function nearestClauseBeforeQuote(before) {
+  const trimmed = String(before || '').trim();
+  if (!trimmed) return '';
+  const parts = trimmed.split(/(?<=[.!?])\s+/);
+  return parts[parts.length - 1] || trimmed;
+}
+
+const CLAUSE_SUBJECT_VERBS = '(looked|leaned|said|mutters|muttered|frowned|stared|asked|stepped|turned|watched|swallowed|glared|nodded|answered)';
+
+function nameActsInClause(clause, name) {
+  if (!name || !clause) return false;
+  return new RegExp(`\\b${escapeRe(String(name))}\\b[^.]{0,48}\\b${CLAUSE_SUBJECT_VERBS}\\b`, 'i').test(clause);
+}
+
+function lastNameIndexIn(text, name) {
+  if (!name || !text) return -1;
+  const re = new RegExp(`\\b${escapeRe(String(name))}\\b`, 'gi');
+  let last = -1;
+  let m;
+  while ((m = re.exec(text)) !== null) last = m.index;
+  return last;
+}
+
 function pronounQuoteSpeakerSide(text, quoteIndex, quoteLen, playerLabels, npcFirst, participantFull) {
   const after = text.slice(quoteIndex, quoteIndex + quoteLen + 36);
   if (!/\b(he|she)\s+said\b/i.test(after)) return null;
   const before = text.slice(Math.max(0, quoteIndex - 90), quoteIndex);
+  const near = before + after;
   const names = playerNameLabelsOnly(playerLabels);
   const npcTokens = [participantFull, npcFirst].filter(Boolean);
-  if (npcTokens.some((n) => new RegExp(`\\b${escapeRe(String(n))}\\b`, 'i').test(before))) return 'npc';
-  if (names.some((n) => new RegExp(`\\b${escapeRe(String(n))}\\b`, 'i').test(before))) return 'player';
+
+  if (playerSaidInAttributionWindow(near, names)) return 'player';
+  if (npcTokens.some((n) => new RegExp(`\\b${escapeRe(String(n))}\\b[^.]{0,28}\\b(said|asks|replied|whispers|mutters)\\b`, 'i').test(near))) {
+    return 'npc';
+  }
+
+  const clause = nearestClauseBeforeQuote(before);
+  const playerActs = names.some((n) => nameActsInClause(clause, n));
+  const npcActs = npcTokens.some((n) => nameActsInClause(clause, n));
+  if (playerActs && !npcActs) return 'player';
+  if (npcActs && !playerActs) return 'npc';
+  if (playerActs && npcActs) {
+    let bestPlayer = -1;
+    let bestNpc = -1;
+    names.forEach((n) => { bestPlayer = Math.max(bestPlayer, lastNameIndexIn(clause, n)); });
+    npcTokens.forEach((n) => { bestNpc = Math.max(bestNpc, lastNameIndexIn(clause, n)); });
+    if (bestPlayer > bestNpc) return 'player';
+    if (bestNpc > bestPlayer) return 'npc';
+  }
+
+  let bestPlayer = -1;
+  let bestNpc = -1;
+  names.forEach((n) => { bestPlayer = Math.max(bestPlayer, lastNameIndexIn(clause, n)); });
+  npcTokens.forEach((n) => { bestNpc = Math.max(bestNpc, lastNameIndexIn(clause, n)); });
+  if (bestPlayer >= 0 && bestPlayer > bestNpc) return 'player';
+  if (bestNpc >= 0 && bestNpc > bestPlayer) return 'npc';
+  if (bestPlayer >= 0 && bestNpc < 0) return 'player';
+  if (bestNpc >= 0 && bestPlayer < 0) return 'npc';
   return 'npc';
 }
 

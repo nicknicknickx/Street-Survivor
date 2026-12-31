@@ -221,6 +221,12 @@ test('NPC reply survives when player is addressed in lead-in', () => {
   assert.match(line.text, /never there/i);
 });
 
+test('player quote after earlier NPC mention is not stolen', () => {
+  const narr = 'Elias Thorn frowned. Grant stepped closer. "I need answers right now," he said.';
+  const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);
+  assert.equal(line, null);
+});
+
 test('said fallback runs when quote is not clearly NPC speech', () => {
   const narr = 'Grant stared. "I already told you the truth," he said. Elias Thorn muttered, "Fine — your call."';
   const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);
