@@ -288,16 +288,59 @@ function playerNameLabelsOnly(playerLabels) {
 
 const ATTRIBUTION_SPEECH_VERBS = 'said|asks|asked|replied|whispers|whispered|mutters|muttered|yells';
 
-function nameToSpeechVerbPattern(name) {
-  return `\\b${escapeRe(String(name))}\\b(?:(?:\\s*,\\s*[A-Za-z'\u2019-]+)*|(?:\\s+[A-Za-z'\u2019-]+){0,2})\\s*,?\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`;
+const COMMA_ASIDE_DENY = new Set([
+  'then', 'and', 'but', 'or', 'so', 'yet', 'when', 'while', 'after', 'before', 'because', 'if', 'as',
+  'at', 'to', 'for', 'with', 'near', 'around', 'on', 'in', 'the', 'a', 'an', 'that', 'this', 'who', 'which'
+]);
+
+function isValidCommaAside(token) {
+  const w = String(token || '').trim().toLowerCase();
+  if (!w || w.length > 24 || COMMA_ASIDE_DENY.has(w)) return false;
+  return /^(?:[a-z]+(?:ing|ed|ly)|[a-z]{3,})$/i.test(w);
 }
 
-function attributionSpeechMatchIndex(near, name) {
-  const re = new RegExp(nameToSpeechVerbPattern(name), 'gi');
+function commaAsideGroupValid(group) {
+  const parts = String(group || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parts.length > 0 && parts.every(isValidCommaAside);
+}
+
+function nameIsObjectMention(text, nameIndex, name) {
+  const n = String(name || '');
+  const window = String(text || '').slice(Math.max(0, nameIndex - 16), nameIndex + n.length);
+  return new RegExp(`\\b(at|for|to|with|near|around|on)\\s+${escapeRe(n)}\\b`, 'i').test(window);
+}
+
+function attributionSpeechMatchIndex(near, name, { clause = false } = {}) {
+  const text = String(near || '');
   let last = -1;
+  const wordRe = clause
+    ? new RegExp(
+      `\\b${escapeRe(String(name))}\\b[^.]{0,64}\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    )
+    : new RegExp(
+      `\\b${escapeRe(String(name))}\\b(?:\\s+[A-Za-z'\u2019-]+){0,2}\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    );
+  const commaRe = clause
+    ? null
+    : new RegExp(
+      `\\b${escapeRe(String(name))}\\b((?:\\s*,\\s*[A-Za-z'\u2019-]+)+)\\s*,\\s+\\b(${ATTRIBUTION_SPEECH_VERBS})\\b`,
+      'gi'
+    );
+  const tryRecord = (m) => {
+    if (m?.index == null) return;
+    if (nameIsObjectMention(text, m.index, name)) return;
+    if (m[1] && commaRe && !commaAsideGroupValid(m[1])) return;
+    last = m.index;
+  };
   let m;
-  while ((m = re.exec(String(near || ''))) !== null) {
-    if (m.index != null) last = m.index;
+  while ((m = wordRe.exec(text)) !== null) tryRecord(m);
+  if (commaRe) {
+    while ((m = commaRe.exec(text)) !== null) tryRecord(m);
   }
   return last;
 }
@@ -318,35 +361,56 @@ function npcAttributionTokens(npcFirst, participants) {
   return [...tokens];
 }
 
-function attributionSpeakerSideForQuote(text, quoteIndex, quoteLen, nameLabels, npcTokens) {
-  const { beforeClause, afterTag } = attributionRegionsForQuote(text, quoteIndex, quoteLen);
-  if (/\b(he|she)\s+said\b/i.test(afterTag)) {
-    return nearestAttributionSpeakerSide(beforeClause, nameLabels, npcTokens);
-  }
-  const afterSide = nearestAttributionSpeakerSide(afterTag, nameLabels, npcTokens);
-  if (afterSide) return afterSide;
-  return nearestAttributionSpeakerSide(beforeClause, nameLabels, npcTokens);
-}
-
-/** When both player and NPC have attribution verbs in the text, the later match wins. */
-function nearestAttributionSpeakerSide(near, nameLabels, npcTokens) {
+function nearestAttributionSpeakerSide(near, nameLabels, npcTokens, { clause = false } = {}) {
   let bestSide = null;
   let bestPos = -1;
+  let bestName = null;
   for (const label of nameLabels) {
-    const pos = attributionSpeechMatchIndex(near, label);
+    const pos = attributionSpeechMatchIndex(near, label, { clause });
     if (pos > bestPos) {
       bestPos = pos;
       bestSide = 'player';
+      bestName = label;
     }
   }
   for (const n of npcTokens) {
-    const pos = attributionSpeechMatchIndex(near, n);
+    const pos = attributionSpeechMatchIndex(near, n, { clause });
     if (pos > bestPos) {
       bestPos = pos;
       bestSide = 'npc';
+      bestName = n;
     }
   }
   return bestSide;
+}
+
+function namedAttributionBeforePronoun(afterTag, nameLabels, npcTokens) {
+  const pronounIdx = String(afterTag || '').search(/\b(he|she)\s+said\b/i);
+  if (pronounIdx < 0) return null;
+  let bestPos = -1;
+  let bestSide = null;
+  const consider = (name, side) => {
+    const pos = attributionSpeechMatchIndex(afterTag, name, { clause: false });
+    if (pos >= 0 && pos < pronounIdx && pos > bestPos) {
+      bestPos = pos;
+      bestSide = side;
+    }
+  };
+  nameLabels.forEach((label) => consider(label, 'player'));
+  npcTokens.forEach((n) => consider(n, 'npc'));
+  return bestSide;
+}
+
+function attributionSpeakerSideForQuote(text, quoteIndex, quoteLen, nameLabels, npcTokens) {
+  const { beforeClause, afterTag } = attributionRegionsForQuote(text, quoteIndex, quoteLen);
+  const namedBeforePronoun = namedAttributionBeforePronoun(afterTag, nameLabels, npcTokens);
+  if (namedBeforePronoun) return namedBeforePronoun;
+  if (/\b(he|she)\s+said\b/i.test(afterTag)) {
+    return nearestAttributionSpeakerSide(beforeClause, nameLabels, npcTokens, { clause: true });
+  }
+  const afterSide = nearestAttributionSpeakerSide(afterTag, nameLabels, npcTokens, { clause: false });
+  if (afterSide) return afterSide;
+  return nearestAttributionSpeakerSide(beforeClause, nameLabels, npcTokens, { clause: true });
 }
 
 function playerSaidInAttributionWindow(near, nameLabels) {
@@ -464,14 +528,6 @@ export function synthesizeNpcReplyFromNarrative(narrative, participants, playerL
       return { speaker: who, text: quoteText.trim() };
     }
   }
-  const quotedSpeech = matchOutsideQuotes(
-    text,
-    new RegExp(
-      `${nameToSpeechVerbPattern(first)}\\s*,?\\s*["""']([^"""]{2,200})["""]`,
-      'i'
-    )
-  );
-  if (quotedSpeech?.[2]) return { speaker: who, text: quotedSpeech[2].trim() };
   return null;
 }
 

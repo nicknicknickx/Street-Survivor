@@ -339,6 +339,28 @@ test('later sentence speech tag does not override quote speaker', () => {
   assert.match(eliasLine.text, /never there/i);
 });
 
+test('named tag before pronoun in same after segment attributes NPC', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    '"I was never there that night," Elias said, though he said it quietly.',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /never there/i);
+});
+
+test('comma then said after addressed NPC does not steal player quote', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Grant looked at Elias, then said, "I need answers."',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+});
+
 test('comma aside before said still attributes NPC quote', () => {
   const line = synthesizeNpcReplyFromNarrative(
     'Elias, frowning, said, "I was never there that night."',
