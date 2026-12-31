@@ -320,6 +320,55 @@ test('NPC lead-in address case still synthesizes', () => {
   assert.equal(line.speaker, 'Elias Thorn');
 });
 
+test('later sentence speech tag does not override quote speaker', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Grant stepped closer. "I need answers right now," he said. Then Elias said nothing else.',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+  const eliasLine = synthesizeNpcReplyFromNarrative(
+    'Elias looked away. "I was never there," Elias said. Grant said, "I do not believe you."',
+    participants,
+    grantLabels
+  );
+  assert.ok(eliasLine);
+  assert.equal(eliasLine.speaker, 'Elias Thorn');
+  assert.match(eliasLine.text, /never there/i);
+});
+
+test('comma aside before said still attributes NPC quote', () => {
+  const line = synthesizeNpcReplyFromNarrative(
+    'Elias, frowning, said, "I was never there that night."',
+    participants,
+    grantLabels
+  );
+  assert.ok(line);
+  assert.equal(line.speaker, 'Elias Thorn');
+  assert.match(line.text, /never there/i);
+});
+
+test('unquoted said narration is not synthesized as dialogue', () => {
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias said the storm had washed the path away and he was still bleeding.',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+  assert.equal(
+    synthesizeNpcReplyFromNarrative(
+      'Elias said the path was gone. Grant answered, "Show me the wound."',
+      participants,
+      grantLabels
+    ),
+    null
+  );
+});
+
 test('said fallback runs when quote is not clearly NPC speech', () => {
   const narr = 'Grant stared. "I already told you the truth," he said. Elias Thorn muttered, "Fine — your call."';
   const line = synthesizeNpcReplyFromNarrative(narr, participants, grantLabels);
